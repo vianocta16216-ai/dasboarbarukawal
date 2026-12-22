@@ -36,6 +36,9 @@ export class RealtimeHub extends DurableObject {
         action: safeText(payload?.action, 60),
         opdId: payload?.opdId ? safeText(payload.opdId, 120) : null,
         uploadId: payload?.uploadId ? safeText(payload.uploadId, 120) : null,
+        // Routing metadata only. Never forward form contents, credentials or file URLs.
+        driveBackupType: payload?.driveBackupType ? safeText(payload.driveBackupType, 40) : null,
+        reportType: payload?.reportType ? safeText(payload.reportType, 40) : null,
         storage: payload?.storage ? safeText(payload.storage, 80) : null,
         syncStatus: payload?.syncStatus ? safeText(payload.syncStatus, 40) : null,
         at: payload?.at || new Date().toISOString()
