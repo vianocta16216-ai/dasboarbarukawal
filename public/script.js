@@ -46,32 +46,138 @@ function ensureRealtimeBadge() {
 
 function setRealtimeBadge(text, state='idle') {
   const badge = ensureRealtimeBadge();
-  badge.textContent = text;
+  setUiLabel(badge,state==='online'?'cloud':state==='error'?'alert':'refresh',text);
   badge.dataset.state = state;
   badge.style.color = state === 'online' ? '#166534' : state === 'error' ? '#b91c1c' : '#475569';
   badge.style.borderColor = state === 'online' ? '#bbf7d0' : state === 'error' ? '#fecaca' : '#e2e8f0';
 }
 
-function scheduleRealtimeRefresh(reason='Pembaruan operator lain') {
+// Refresh only affected OPDs. One leading timer per burst avoids starvation,
+// while a second set collects changes arriving during the current request.
+const realtimeRows = new Set();
+let realtimeFull = false;
+let realtimeBusy = false;
+let realtimeFailures = 0;
+let dashboardRevision = 0;
+let pemdaRefreshTimer = null;
+const fieldWrites = new Map();
+
+function dashboardBusy() {
+  return document.hidden || !navigator.onLine || !appInitializedAfterAuth ||
+    isSaving || pendingSave || kkPmDirty || fieldWrites.size || isEditModalOpen() ||
+    (isEditingFormField() && document.activeElement.id !== 'opdSearch' &&
+     document.activeElement.id !== 'yearSelect');
+}
+
+function scheduleRealtimeRefresh(reason, opdId) {
+  if (!currentUser) return;
+  const id = String(opdId || '');
+  if (id && rows.some(row => String(row.id) === id)) realtimeRows.add(id);
+  else realtimeFull = true;
   realtimeRefreshPending = true;
-  if (isEditingFormField() || isEditModalOpen() || isSaving) {
-    setRealtimeBadge('🔄 Perubahan lain menunggu', 'idle');
+  resumeDashboardRefresh();
+}
+
+function resumeDashboardRefresh() {
+  if (!realtimeRefreshPending || realtimeBusy || realtimeRefreshTimer || !currentUser ||
+      document.hidden || !navigator.onLine) return;
+  const delay = realtimeFailures ? Math.min(30000, 1500 * 2 ** realtimeFailures) : 900;
+  realtimeRefreshTimer = setTimeout(flushDashboardRefresh, delay + Math.random() * 750);
+}
+
+async function flushDashboardRefresh() {
+  realtimeRefreshTimer = null;
+  if (!currentUser || !realtimeRefreshPending) return;
+  if (dashboardBusy() || dashboardLoads.size) {
+    // Form/modal close may not fire focusout. Keep exactly one deferred retry.
+    if (!document.hidden && navigator.onLine)
+      realtimeRefreshTimer = setTimeout(flushDashboardRefresh, 2200);
     return;
   }
-  clearTimeout(realtimeRefreshTimer);
-  realtimeRefreshTimer = setTimeout(async () => {
-    if (isEditingFormField() || isEditModalOpen() || isSaving) return;
-    realtimeRefreshPending = false;
-    try {
-      await loadData();
-      setRealtimeBadge('🟢 Realtime aktif (cakupan akun diterapkan server)', 'online');
-    } catch (e) {
-      setRealtimeBadge('🟠 Realtime menunggu sinkron', 'error');
+  const year = String(currentYear), epoch = authEpoch, revision = dashboardRevision;
+  const ids = [...realtimeRows];
+  const full = realtimeFull || !ids.length || ids.length > 24;
+  realtimeFull = realtimeRefreshPending = false;
+  realtimeRows.clear();
+  realtimeBusy = true;
+  const sameView = () => year === String(currentYear) && epoch === authEpoch && currentUser;
+  try {
+    if (full) {
+      await loadData({throwOnError:true, background:true});
+    } else {
+      const changes = await callServer('getData', {
+        year, format:'dashboard-v2', changedOpds:JSON.stringify(ids)
+      });
+      if (!sameView()) return;
+      if (dashboardBusy() || revision !== dashboardRevision || dashboardLoads.size) {
+        ids.forEach(id => realtimeRows.add(id));
+        realtimeRefreshPending = true;
+        return;
+      }
+      const byId = new Map(rows.map(row => [String(row.id), row]));
+      const requested = new Set(ids);
+      // An older server may ignore the filter. A removed OPD or changed scope
+      // requires a new authorized snapshot, never a splice from another scope.
+      if (!Array.isArray(changes) || changes.length !== ids.length ||
+          changes.some(row => !byId.has(String(row.id)) || !requested.delete(String(row.id)))) {
+        await loadData({throwOnError:true, background:true});
+      } else {
+        for (const raw of changes) Object.assign(byId.get(String(raw.id)), normalizeDashboardRow(raw));
+        rows.sort(compareDashboardRows);
+        applyOfflineQueueToRows();
+        render(new Set(ids));
+        if(ids.includes(String(reportUploadEditingRowId)) &&
+           document.getElementById('reportUploadModal')?.classList.contains('active')){
+          renderReportUploadList(byId.get(String(reportUploadEditingRowId)),reportUploadEditingType);
+        }
+        if(ids.includes(String(rtpEvidenceEditingRowId)) &&
+           document.getElementById('rtpEvidenceModal')?.classList.contains('active')){
+          renderRtpEvidenceList(byId.get(String(rtpEvidenceEditingRowId)));
+        }
+      }
     }
-  }, 900+Math.floor(Math.random()*600));
+    if (sameView()) {
+      realtimeFailures = 0;
+      setRealtimeBadge('Data tersinkron', 'online');
+    }
+  } catch {
+    if (sameView()) {
+      realtimeFull = realtimeRefreshPending = true;
+      realtimeFailures = Math.min(5, realtimeFailures + 1);
+      setRealtimeBadge('Menunggu sinkronisasi', 'error');
+    }
+  } finally {
+    realtimeBusy = false;
+    resumeDashboardRefresh();
+  }
+}
+
+function schedulePemdaRefresh() {
+  if (pemdaRefreshTimer) return;
+  const epoch = authEpoch, year = currentYear;
+  pemdaRefreshTimer = setTimeout(() => {
+    pemdaRefreshTimer = null;
+    if (epoch !== authEpoch || currentYear !== year || !currentUser) return;
+    const showWorkflow = document.getElementById('pemdaWorkflowModal')?.classList.contains('active');
+    const showPm = document.getElementById('pemdaPmDashboardModal')?.classList.contains('active');
+    if (!showWorkflow && !showPm) return;
+    if (document.hidden || isEditingFormField() || pemdaWorkflowUi.loading || pemdaPmDash.loading) {
+      schedulePemdaRefresh();
+      return;
+    }
+    if (showWorkflow) loadPemdaWorkflow(false).catch(()=>{});
+    if (showPm) loadPemdaPmDashboard(false).catch(()=>{});
+  }, 1200 + Math.random()*650);
 }
 
 function closeRealtimeSocket() {
+  clearTimeout(realtimeRefreshTimer);
+  clearTimeout(pemdaRefreshTimer);
+  clearTimeout(workbookBackgroundSyncTimer);
+  workbookBackgroundSyncTimer = realtimeRefreshTimer = pemdaRefreshTimer = null;
+  realtimeFull = realtimeRefreshPending = false;
+  realtimeFailures = 0;
+  realtimeRows.clear();
   clearTimeout(realtimeReconnectTimer);
   clearInterval(realtimeHeartbeatTimer);
   realtimeReconnectTimer = null;
@@ -80,6 +186,7 @@ function closeRealtimeSocket() {
     try { realtimeSocket.close(1000, 'change-year'); } catch {}
   }
   realtimeSocket = null;
+  realtimeConnectingYear = null;
 }
 
 function connectRealtime() {
@@ -94,19 +201,21 @@ function connectRealtime() {
   realtimeConnectingYear = year;
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${location.host}/realtime?year=${encodeURIComponent(year)}`;
-  setRealtimeBadge('🟡 Menghubungkan realtime…', 'idle');
+  setRealtimeBadge('Menghubungkan realtime…', 'idle');
 
   let ws;
   try { ws = new WebSocket(wsUrl); } catch (err) {
-    setRealtimeBadge('🟠 Realtime menunggu koneksi', 'error');
+    setRealtimeBadge('Realtime menunggu koneksi', 'error');
     scheduleRealtimeReconnect();
     return;
   }
   realtimeSocket = ws;
 
   ws.addEventListener('open', () => {
+    if (realtimeSocket !== ws) return;
+    if (realtimeReconnectAttempt > 0 && appInitializedAfterAuth) scheduleRealtimeRefresh('Koneksi pulih');
     realtimeReconnectAttempt = 0;
-    setRealtimeBadge('🟢 Realtime aktif (cakupan akun diterapkan server)', 'online');
+    setRealtimeBadge('Realtime aktif', 'online');
     clearInterval(realtimeHeartbeatTimer);
     realtimeHeartbeatTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -116,6 +225,7 @@ function connectRealtime() {
   });
 
   ws.addEventListener('message', (event) => {
+    if (realtimeSocket !== ws) return;
     try {
       const msg = JSON.parse(event.data);
       if (msg.type === 'connected' || msg.type === 'pong') return;
@@ -127,52 +237,20 @@ function connectRealtime() {
           // Queue events are informational only: never reload the whole dashboard
           // while an upload is in progress. Refresh only the panel that owns the file.
           if (msg.action === 'driveBackupQueued') {
-            setRealtimeBadge('🟡 R2 tersimpan · Google Drive sedang diproses otomatis', 'idle');
+            setRealtimeBadge('R2 tersimpan · Google Drive sedang diproses otomatis', 'idle');
             return;
           }
-          let panelRefreshed=false;
-          if (msg.driveBackupType === 'workbook_evidence' &&
-              typeof workbookEvidenceRow !== 'undefined' && workbookEvidenceRow &&
-              String(workbookEvidenceRow.id) === String(msg.opdId || '') &&
-              typeof loadWorkbookEvidenceFiles === 'function') {
-            panelRefreshed=true;
-            loadWorkbookEvidenceFiles(workbookEvidenceRow).then(() => {
-              if (typeof wbRender === 'function') wbRender();
-              const row=rows.find(r=>String(r.id)===String(msg.opdId||''));
-              if(row && typeof refreshWorkbookEvidenceCountsOnRow==='function') refreshWorkbookEvidenceCountsOnRow(row);
-            }).catch(() => {});
+          if (msg.driveBackupType==='workbook_evidence' && workbookEvidenceRow &&
+              String(workbookEvidenceRow.id)===String(msg.opdId) && isEditModalOpen()) {
+            wbScheduleDriveAutoRefresh(workbookEvidenceRow,0,1200);
+          } else if (msg.driveBackupType==='pemda_workbook_evidence') {
+            schedulePemdaRefresh();
+          } else if (msg.driveBackupType==='lhe_evidence' && String(lheUi?.opdId)===String(msg.opdId) &&
+                     document.getElementById('lheFollowupModal')?.classList.contains('active') && !isEditingFormField()) {
+            loadLheFollowups().catch(()=>{});
           }
-          if (msg.driveBackupType === 'pemda_workbook_evidence' &&
-              document.getElementById('pemdaPmDashboardModal')?.classList.contains('active') &&
-              typeof loadPemdaPmEvidenceFiles === 'function') {
-            panelRefreshed=true; loadPemdaPmEvidenceFiles().catch(() => {});
-          }
-          if (msg.driveBackupType === 'lhe_evidence' &&
-              typeof lheUi !== 'undefined' && String(lheUi?.opdId || '') === String(msg.opdId || '') &&
-              document.getElementById('lheFollowupModal')?.classList.contains('active') &&
-              typeof loadLheFollowups === 'function') {
-            panelRefreshed=true; loadLheFollowups().catch(() => {});
-          }
-          if (msg.driveBackupType === 'report' &&
-              String(reportUploadEditingRowId||'') === String(msg.opdId||'') &&
-              document.getElementById('reportUploadModal')?.classList.contains('active')) {
-            panelRefreshed=true;
-            callServer('getReportFiles',{opdId:msg.opdId,year:currentYear,reportType:msg.reportType||'pm_spip'}).then(d=>{
-              const row=rows.find(r=>String(r.id)===String(msg.opdId||''));
-              if(row && Array.isArray(d?.reports)){setReportListForRow(row,msg.reportType||'pm_spip',d.reports);renderReportUploadList(row,msg.reportType||'pm_spip');}
-            }).catch(()=>{});
-          }
-          if (msg.driveBackupType === 'rtp' &&
-              String(rtpEvidenceEditingRowId||'') === String(msg.opdId||'') &&
-              document.getElementById('rtpEvidenceModal')?.classList.contains('active')) {
-            panelRefreshed=true;
-            callServer('getRtpEvidence',{opdId:msg.opdId,year:currentYear}).then(d=>{
-              const row=rows.find(r=>String(r.id)===String(msg.opdId||''));
-              if(row && Array.isArray(d?.rtpEvidence)){row.rtpEvidence=d.rtpEvidence;renderRtpEvidenceList(row);}
-            }).catch(()=>{});
-          }
-          if (!panelRefreshed || msg.driveBackupType === 'evidence') scheduleRealtimeRefresh('Evidence terverifikasi di Google Drive');
-          setRealtimeBadge('🟢 Evidence tersimpan dan terverifikasi di R2 + Google Drive', 'online');
+          if (msg.opdId) scheduleRealtimeRefresh('Evidence tersinkron',msg.opdId);
+          setRealtimeBadge('Evidence tersimpan dan terverifikasi di R2 + Google Drive', 'online');
           return;
         }
         // The server filters every event by the session's OPD scope before it reaches
@@ -202,38 +280,48 @@ function connectRealtime() {
               if(qaApipTab!=='form'&&!isEditingFormField())renderQaApipModal();
             }
           }
-          setRealtimeBadge('🟢 QA APIP tersinkron', 'online');
+          // The Durable Object sends identifiers, not review contents.
+          if (!msg.summary && !msg.action.includes('Checklist')) {
+            scheduleRealtimeRefresh('QA APIP',msg.opdId);
+            if (String(qaApipCurrentRow?.id)===String(msg.opdId) &&
+                document.getElementById('qaApipModal')?.classList.contains('active'))
+              scheduleQaApipEvidenceRefresh();
+          }
+          setRealtimeBadge('QA APIP tersinkron', 'online');
           return;
         }
         if ((msg.action === 'saveKkPmItem' || msg.action === 'deleteKkPmItem') && msg.opdId && msg.summary) {
           const row = rows.find(r => String(r.id) === String(msg.opdId));
           if (row) { row.kkPmSummary = msg.summary; updateKkPmTableSummary(row, msg.summary); updateKpisLocal(); }
-          setRealtimeBadge('🟢 KK PM SPIP tersinkron', 'online');
+          setRealtimeBadge('KK PM SPIP tersinkron', 'online');
           return;
         }
         if (['savePemdaSampling','savePemdaVerification','createPemdaKkPmWorkbook','updateKkPmTemplateConfig','uploadPemdaWorkbookEvidence','deletePemdaWorkbookEvidence','savePemdaWorkbookEvidenceVerification','retryDriveBackup'].includes(msg.action)) {
-          if (document.getElementById('pemdaWorkflowModal')?.classList.contains('active') && !isEditingFormField()) loadPemdaWorkflow(false).catch(()=>{});
-          if (document.getElementById('pemdaPmDashboardModal')?.classList.contains('active') && !isEditingFormField()) loadPemdaPmDashboard(false).catch(()=>{});
-          setRealtimeBadge('🟢 Alur verifikasi Pemda tersinkron', 'online');
+          schedulePemdaRefresh();
+          setRealtimeBadge('Alur verifikasi Pemda tersinkron', 'online');
           return;
         }
         if (msg.action === 'uploadWorkbookEvidence' || msg.action === 'deleteWorkbookEvidence' || msg.action === 'saveWorkbookEvidenceVerification' || msg.action === 'replaceWorkbookEvidenceFile' || msg.action === 'retryDriveBackup') {
-          scheduleRealtimeRefresh('Evidence workbook diperbarui operator lain');
+          scheduleRealtimeRefresh('Evidence workbook diperbarui operator lain',msg.opdId);
           if (msg.opdId && typeof qaApipCurrentRow !== 'undefined' && qaApipCurrentRow && String(qaApipCurrentRow.id) === String(msg.opdId) && document.getElementById('qaApipModal')?.classList.contains('active')) {
             scheduleQaApipEvidenceRefresh();
           }
           return;
         }
-        scheduleRealtimeRefresh('Perubahan dari operator lain');
+        if (msg.action==='bpkpOfficialScoreUpdated') { loadBpkpOfficialScore(true); return; }
+        const structural=['addOpd','deleteOpd','addYear','deleteYear','restoreBackup','saveData'].includes(msg.action);
+        scheduleRealtimeRefresh(msg.action, structural ? null : msg.opdId);
       }
     } catch {}
   });
 
   ws.addEventListener('error', () => {
-    setRealtimeBadge('🟠 Realtime terputus sementara', 'error');
+    if (realtimeSocket !== ws) return;
+    setRealtimeBadge('Realtime terputus sementara', 'error');
   });
 
   ws.addEventListener('close', () => {
+    if (realtimeSocket !== ws) return;
     clearInterval(realtimeHeartbeatTimer);
     realtimeHeartbeatTimer = null;
     if (realtimeSocket === ws) realtimeSocket = null;
@@ -243,6 +331,7 @@ function connectRealtime() {
 
 function scheduleRealtimeReconnect() {
   clearTimeout(realtimeReconnectTimer);
+  if (!currentUser || !navigator.onLine) return;
   const delay = Math.min(15000, 1000 * (2 ** Math.min(realtimeReconnectAttempt++, 4))) + Math.floor(Math.random() * 400);
   realtimeReconnectTimer = setTimeout(() => connectRealtime(), delay);
 }
@@ -251,15 +340,17 @@ window.addEventListener('online', () => {
   flushOfflineSaves();
   retryIndexedDbUploads();
   connectRealtime();
+  if (currentUser) scheduleRealtimeRefresh('Daring kembali');
 });
-window.addEventListener('offline', () => setRealtimeBadge('📴 Offline — realtime menunggu', 'error'));
+window.addEventListener('offline', () => setRealtimeBadge('Offline — realtime menunggu', 'error'));
 document.addEventListener('focusout', () => {
-  if (realtimeRefreshPending && !isEditingFormField() && !isSaving) scheduleRealtimeRefresh();
+  resumeDashboardRefresh();
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     connectRealtime();
-    if (realtimeRefreshPending && !isEditingFormField() && !isSaving) scheduleRealtimeRefresh();
+    resumeDashboardRefresh();
+    if(currentUser && appInitializedAfterAuth) scheduleBackgroundWorkbookSync();
   }
 });
 
@@ -270,6 +361,24 @@ document.addEventListener('visibilitychange', () => {
 const OFFLINE_QUEUE_KEY = 'kawal-spip-offline-save-v1';
 const MODAL_DRAFT_KEY = 'kawal-spip-modal-draft-v2';
 let modalDraftTimer = null;
+// New local drafts and pending saves are isolated by account, even on a shared PC.
+function accountStorageKey(base) {
+  return base + ':' + encodeURIComponent(currentUser?.username || '');
+}
+function readAccountStorage(base) {
+  if (!currentUser?.username) return null;
+  const key=accountStorageKey(base);
+  const value=localStorage.getItem(key);
+  if (value!==null) return value;
+  // Pre-update data had no owner. Never silently bind it to a different operator.
+  const old=localStorage.getItem(base);
+  if (!old) return null;
+  const label=base===MODAL_DRAFT_KEY?'draf isian':'perubahan yang belum terkirim';
+  if (!window.confirm('Ada '+label+' dari versi lama pada perangkat ini. Pulihkan hanya jika data tersebut milik akun '+currentUser.username+'. Pilih Batal untuk membiarkannya tersimpan.')) return null;
+  localStorage.setItem(key,old);
+  localStorage.removeItem(base);
+  return old;
+}
 
 function isEditModalOpen() {
   const el = document.getElementById('editModal');
@@ -278,7 +387,7 @@ function isEditModalOpen() {
 
 function readModalDraft() {
   try {
-    const raw = localStorage.getItem(MODAL_DRAFT_KEY);
+    const raw = readAccountStorage(MODAL_DRAFT_KEY);
     if (!raw) return null;
     const d = JSON.parse(raw);
     return d && d.year && d.opdId ? d : null;
@@ -303,9 +412,9 @@ function writeModalDraftNow() {
       }
     });
     if (draft.fields.length) {
-      localStorage.setItem(MODAL_DRAFT_KEY, JSON.stringify(draft));
+      localStorage.setItem(accountStorageKey(MODAL_DRAFT_KEY), JSON.stringify(draft));
     } else {
-      localStorage.removeItem(MODAL_DRAFT_KEY);
+      localStorage.removeItem(accountStorageKey(MODAL_DRAFT_KEY));
     }
   } catch(e) {
     console.warn('Draft autosave modal gagal:', e);
@@ -337,14 +446,14 @@ function restoreModalDraft() {
   }
   if (restored) {
     const st=document.getElementById('modalSaveStatus');
-    if(st){ st.style.display='block'; st.style.color='#b45309'; st.textContent='📦 Draft lokal dipulihkan. Perubahan yang lebih baru dari server tetap dipertahankan.'; }
+    if(st){ st.style.display='block'; st.style.color='#b45309'; setUiLabel(st,'stack','Draft lokal dipulihkan. Perubahan yang lebih baru dari server tetap dipertahankan.'); }
   }
 }
 
 function clearModalDraft() {
   clearTimeout(modalDraftTimer);
   modalDraftTimer = null;
-  try { localStorage.removeItem(MODAL_DRAFT_KEY); } catch {}
+  try { localStorage.removeItem(accountStorageKey(MODAL_DRAFT_KEY)); } catch {}
 }
 
 let offlineSaveQueue = [];
@@ -358,13 +467,13 @@ function isNetworkError(err) {
 function setConnectionStatus(message, type='') {
   const el = document.getElementById('saveStatus');
   if (!el) return;
-  el.textContent = message;
+  setUiLabel(el,type==='success'?'check':type==='error'?'alert':'refresh',message);
   el.dataset.statusType = type;
 }
 
 function loadOfflineQueue() {
   try {
-    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const raw = readAccountStorage(OFFLINE_QUEUE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     offlineSaveQueue = Array.isArray(parsed) ? parsed : [];
   } catch (e) {
@@ -376,13 +485,13 @@ function loadOfflineQueue() {
 function persistOfflineQueue() {
   try {
     if (offlineSaveQueue.length) {
-      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(offlineSaveQueue));
+      localStorage.setItem(accountStorageKey(OFFLINE_QUEUE_KEY), JSON.stringify(offlineSaveQueue));
     } else {
-      localStorage.removeItem(OFFLINE_QUEUE_KEY);
+      localStorage.removeItem(accountStorageKey(OFFLINE_QUEUE_KEY));
     }
   } catch (e) {
     console.warn('Autosave lokal gagal disimpan:', e);
-    setConnectionStatus('⚠️ Penyimpanan lokal browser penuh', 'error');
+    setConnectionStatus('Penyimpanan lokal browser penuh', 'error');
   }
 }
 
@@ -413,7 +522,7 @@ function queueOfflineSave(action, params, reason='Koneksi terputus') {
   offlineSaveQueue = offlineSaveQueue.filter(x => x.key !== key);
   offlineSaveQueue.push(item);
   persistOfflineQueue();
-  setConnectionStatus(`📴 Offline — perubahan disimpan di perangkat (${offlineSaveQueue.length})`, 'offline');
+  setConnectionStatus(`Offline — perubahan disimpan di perangkat (${offlineSaveQueue.length})`, 'offline');
   if (navigator.onLine) scheduleOfflineFlush(1200);
 }
 
@@ -489,31 +598,35 @@ function scheduleOfflineFlush(delay=300) {
 }
 
 async function flushOfflineSaves() {
-  if (offlineFlushRunning || !offlineSaveQueue.length || !navigator.onLine) return;
+  if (!currentUser || !appInitializedAfterAuth || offlineFlushRunning || !offlineSaveQueue.length || !navigator.onLine) return;
+  const epoch=authEpoch;
   offlineFlushRunning = true;
-  setConnectionStatus(`🔄 Mengirim ${offlineSaveQueue.length} perubahan tersimpan...`, 'syncing');
+  setConnectionStatus(`Mengirim ${offlineSaveQueue.length} perubahan tersimpan...`, 'syncing');
 
   try {
     while (offlineSaveQueue.length && navigator.onLine) {
       const item = offlineSaveQueue[0];
       try {
         await callServerWithRetry(item.action, item.params, 2);
-        offlineSaveQueue.shift();
+        if (epoch!==authEpoch) return;
+        // A new edit can replace the in-flight item while the request is pending.
+        if (offlineSaveQueue[0]===item) offlineSaveQueue.shift();
         persistOfflineQueue();
       } catch (err) {
+        if (epoch!==authEpoch) return;
         // Jangan menghapus data lokal jika koneksi masih bermasalah.
         if (isNetworkError(err) || err.transient || !navigator.onLine) {
-          setConnectionStatus(`📴 Menunggu koneksi — ${offlineSaveQueue.length} perubahan aman di perangkat`, 'offline');
+          setConnectionStatus(`Menunggu koneksi — ${offlineSaveQueue.length} perubahan aman di perangkat`, 'offline');
         } else {
           // Error server non-network tetap ditahan untuk mencegah kehilangan perubahan.
-          setConnectionStatus(`⚠️ ${offlineSaveQueue.length} perubahan belum tersimpan ke server`, 'error');
+          setConnectionStatus(`${offlineSaveQueue.length} perubahan belum tersimpan ke server`, 'error');
         }
         break;
       }
     }
 
     if (!offlineSaveQueue.length) {
-      setConnectionStatus('✅ Semua perubahan tersimpan', 'success');
+      setConnectionStatus('Semua perubahan tersimpan', 'success');
       setTimeout(() => {
         const el = document.getElementById('saveStatus');
         if (el && el.dataset.statusType === 'success') el.textContent = '';
@@ -528,7 +641,8 @@ async function flushOfflineSaves() {
 
 function queueCurrentRowsForAutosave(reason='Koneksi terputus') {
   if (!Array.isArray(rows)) return;
-  queueOfflineSave('saveData', { rows: JSON.stringify(rows), year: currentYear }, reason);
+  const fields = rows.map(({id,opd,evidence,qaApip,rtp,status})=>({id,opd,evidence,qaApip,rtp,status}));
+  queueOfflineSave('saveData', { rows: JSON.stringify(fields), year: currentYear }, reason);
 }
 
 function initOfflineAutosave() {
@@ -537,11 +651,11 @@ function initOfflineAutosave() {
   offlineAutosaveInitialized=true;
 
   window.addEventListener('offline', () => {
-    setConnectionStatus('📴 Koneksi terputus — perubahan berikutnya akan disimpan otomatis di perangkat', 'offline');
+    setConnectionStatus('Koneksi terputus — perubahan berikutnya akan disimpan otomatis di perangkat', 'offline');
   });
 
   window.addEventListener('online', () => {
-    setConnectionStatus('🌐 Koneksi kembali — menyinkronkan perubahan...', 'syncing');
+    setConnectionStatus('Koneksi kembali — menyinkronkan perubahan...', 'syncing');
     scheduleOfflineFlush(150);
   });
 
@@ -552,7 +666,7 @@ function initOfflineAutosave() {
 
   if (offlineSaveQueue.length) {
     applyOfflineQueueToRows();
-    setConnectionStatus(`📴 ${offlineSaveQueue.length} perubahan menunggu sinkronisasi`, 'offline');
+    setConnectionStatus(`${offlineSaveQueue.length} perubahan menunggu sinkronisasi`, 'offline');
     scheduleOfflineFlush(500);
   }
 
@@ -566,7 +680,6 @@ function initOfflineAutosave() {
   // Google Drive retries are exclusively handled by the server-side durable queue.
   setInterval(() => { retryIndexedDbUploads(); }, 15000);
   window.addEventListener('online', () => setTimeout(retryIndexedDbUploads, 3000));
-  setTimeout(retryIndexedDbUploads, 1500);
 }
 
 let isAddingOpd = false;
@@ -579,8 +692,22 @@ let isSaving = false;
 let pendingSave = false;
 let kkPmDirty = false;
 let chartInstance = null;
-let originalRows = [];
-const pendingUploadFiles = new Map();
+// Emit a minimal DOM change only when the pending count changes.
+let updateUploadActivity = () => {};
+const pendingUploadFiles = new class extends Map {
+  set(key,file) {
+    const before=this.size;
+    super.set(key,file);
+    if (before!==this.size) updateUploadActivity();
+    return this;
+  }
+  delete(key) {
+    const removed=super.delete(key);
+    if (removed) updateUploadActivity();
+    return removed;
+  }
+  clear() { super.clear(); updateUploadActivity(); }
+}();
 
 // ====== OFFLINE FILE QUEUE (IndexedDB) ======
 const OFFLINE_FILE_DB = 'kawal-spip-offline-files-v1';
@@ -597,6 +724,7 @@ function openOfflineFileDb(){
   return offlineFileDbPromise;
 }
 async function savePendingUploadToIndexedDB(record){
+  if(!record.owner && currentUser?.username)record.owner=currentUser.username;
   try{ const db=await openOfflineFileDb(); await new Promise((resolve,reject)=>{const tx=db.transaction(OFFLINE_FILE_STORE,'readwrite');tx.objectStore(OFFLINE_FILE_STORE).put(record);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); return true; }catch(e){ console.warn('Gagal menyimpan file offline:',e); return false; }
 }
 async function persistUploadBeforeSend(record){
@@ -607,17 +735,30 @@ async function persistUploadBeforeSend(record){
 async function deletePendingUploadFromIndexedDB(uploadId){
   try{ const db=await openOfflineFileDb(); await new Promise((resolve,reject)=>{const tx=db.transaction(OFFLINE_FILE_STORE,'readwrite');tx.objectStore(OFFLINE_FILE_STORE).delete(uploadId);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }catch(e){ console.warn('Gagal menghapus file offline:',e); }
 }
-async function getPendingUploadsFromIndexedDB(){
-  try{ const db=await openOfflineFileDb(); return await new Promise((resolve,reject)=>{const tx=db.transaction(OFFLINE_FILE_STORE,'readonly');const req=tx.objectStore(OFFLINE_FILE_STORE).getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);}); }catch(e){ console.warn('Gagal membaca file offline:',e); return []; }
+async function* readPendingUploads(){
+  const db=await openOfflineFileDb();
+  const read=(method,key)=>new Promise((resolve,reject)=>{
+    const store=db.transaction(OFFLINE_FILE_STORE,'readonly').objectStore(OFFLINE_FILE_STORE);
+    const request=method==='keys'?store.getAllKeys():store.get(key);
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+  const ids=await read('keys');
+  for(const id of ids){
+    const record=await read('get',id);
+    if(record)yield record;
+  }
 }
 let retryIndexedDbUploadsRunning=false;
 async function retryIndexedDbUploads(){
-  if(retryIndexedDbUploadsRunning || !navigator.onLine || !Array.isArray(rows)) return;
+  if(retryIndexedDbUploadsRunning || !currentUser || !appInitializedAfterAuth || !navigator.onLine || !Array.isArray(rows)) return;
+  const ownerEpoch=authEpoch;
   retryIndexedDbUploadsRunning=true;
   try {
   const now=Date.now();
-  const pending=await getPendingUploadsFromIndexedDB();
-  for(const rec of pending){
+  for await(const rec of readPendingUploads()){
+    if(ownerEpoch!==authEpoch||!currentUser)break;
+    if(rec.owner && rec.owner!==currentUser.username)continue;
     if(Number(rec.nextRetryAt||0)>now) continue;
     if(pendingUploadFiles.has(rec.uploadId) && !rec.nextRetryAt) continue; // currently being uploaded in this tab
     const type=String(rec.type||'evidence');
@@ -707,7 +848,7 @@ async function retryIndexedDbUploads(){
       console.warn('Retry upload offline gagal; akan mencoba lagi otomatis:',rec.uploadId,e);
     }
   }
-  } finally { retryIndexedDbUploadsRunning=false; }
+  } catch(error) {console.warn('Antrean file lokal belum dapat dibaca:',error.message);} finally { retryIndexedDbUploadsRunning=false; }
 }
 
 // ===== TEMPLATE KERTAS KERJA PM TERINTEGRASI (embedded, no network fetch) =====
@@ -907,7 +1048,7 @@ async function saveEvidenceVerification(row, subCode, paramId, level, uploadId, 
     throw new Error('Catatan pemeriksa wajib diisi untuk status ini.');
   }
   const saveBtn = controls?.button;
-  if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '⏳ Menyimpan...'; }
+  if (saveBtn) { saveBtn.disabled = true; setUiLabel(saveBtn,'clock','Menyimpan...'); }
   try {
     const d = await callServerWithRetry('saveEvidenceVerification', {
       opdId: row.id, year: currentYear, subunsur: subCode, paramId, level, uploadId,
@@ -928,7 +1069,7 @@ async function saveEvidenceVerification(row, subCode, paramId, level, uploadId, 
     render();
     return d;
   } finally {
-    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '💾 Simpan Verifikasi'; }
+    if (saveBtn) { saveBtn.disabled = false; setUiLabel(saveBtn,'save','Simpan Verifikasi'); }
   }
 }
 
@@ -943,7 +1084,7 @@ async function saveRtpEvidenceVerification(row, uploadId, controls) {
     throw new Error('Catatan pemeriksa wajib diisi untuk status ini.');
   }
   const saveBtn = controls?.button;
-  if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '⏳ Menyimpan...'; }
+  if (saveBtn) { saveBtn.disabled = true; setUiLabel(saveBtn,'clock','Menyimpan...'); }
   try {
     const d = await callServerWithRetry('saveRtpEvidenceVerification', {
       opdId: row.id, year: currentYear, uploadId, examinerName, note, status
@@ -955,7 +1096,7 @@ async function saveRtpEvidenceVerification(row, uploadId, controls) {
     render();
     return d;
   } finally {
-    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '💾 Simpan Verifikasi'; }
+    if (saveBtn) { saveBtn.disabled = false; setUiLabel(saveBtn,'save','Simpan Verifikasi'); }
   }
 }
 
@@ -971,10 +1112,38 @@ function escapeHtml(str) {
 // ====== PANGGIL SERVER ======
 // PERUBAHAN KEAMANAN: GANTI VERSI SEBELUMNYA DENGAN VERSI AMAN INI
 const apiReadRequests=new Map();
-const apiDedupeReads=new Set(['getData','getYears','getSubunsurData','getWorkbookEvidenceFiles','getQaApipData','getKkMasterSheetRows']);
+// Two concurrent binary requests per tab. Only file bodies enter this queue.
+// Small saves and refreshes stay independent, and wait time does not consume
+// the request timeout. A queued file must never start under another session.
+const uploadWaiters=[];
+let uploadsRunning=0;
+const UPLOAD_CONCURRENCY=2;
+function runUploadQueue(){
+  while(uploadsRunning<UPLOAD_CONCURRENCY && uploadWaiters.length){
+    const {token,action,params,resolve,reject}=uploadWaiters.shift();
+    if(!token || token!==kawalTabSession()){
+      reject(new Error('Sesi berubah. Masuk kembali dengan akun pengunggah untuk melanjutkan.'));
+      continue;
+    }
+    uploadsRunning++;
+    callServerRequest(action,params).then(resolve,reject).finally(()=>{
+      uploadsRunning--;
+      runUploadQueue();
+    });
+  }
+}
+function enqueueUpload(action,params){
+  return new Promise((resolve,reject)=>{
+    uploadWaiters.push({token:kawalTabSession(),action,params,resolve,reject});
+    runUploadQueue();
+  });
+}
+
+const apiDedupeReads=new Set(['getData','getPemdaWorkflow','getPemdaKkPmWorkbook','getBpkpOfficialScore','getSetdaCompilation','getReportFiles','getRtpEvidence','getYears','getSubunsurData','getWorkbookEvidenceFiles','getQaApipData','getKkMasterSheetRows']);
 function callServer(action,params={}){
+  if(params?.__binaryFile instanceof File || params instanceof FormData)return enqueueUpload(action,params);
   const dedupe=apiDedupeReads.has(action);
-  const key=dedupe?JSON.stringify([currentUser?.username||'',action,params]):'';
+  const key=dedupe?JSON.stringify([kawalTabSession(),currentUser?.username||'',action,params]):'';
   if(dedupe&&apiReadRequests.has(key))return apiReadRequests.get(key);
   const job=callServerRequest(action,params);
   if(dedupe){apiReadRequests.set(key,job);job.finally(()=>{if(apiReadRequests.get(key)===job)apiReadRequests.delete(key);}).catch(()=>{});}
@@ -1016,6 +1185,11 @@ async function callServerRequest(action, params = {}) {
       const msg=(data&&data.message)||text.slice(0,200)||`HTTP ${response.status}`;
       const err=new Error(`HTTP ${response.status}: ${msg}`);
       err.status=response.status;
+      if(response.status===429 || response.status===503){
+        const hint=response.headers?.get('Retry-After');
+        const ms=hint && (/^\d+$/.test(hint)?Number(hint)*1000:Date.parse(hint)-Date.now());
+        if(Number.isFinite(ms)&&ms>0)err.retryAfterMs=ms;
+      }
       err.transient=[408,425,429,500,502,503,504].includes(response.status) || (action==='createKkPmSheets' && data?.code==='WORKBOOK_SYNC_IN_PROGRESS');
       err.data=data;
       throw err;
@@ -1039,13 +1213,18 @@ async function callServerRequest(action, params = {}) {
 
 
 async function callServerWithRetry(action, params={}, retries=2){
+  const session=kawalTabSession();
   let lastError;
   for(let attempt=0;attempt<=retries;attempt++){
+    if(attempt>0 && session!==kawalTabSession())throw new Error('Sesi telah berganti. Silakan periksa status penyimpanan.');
     try{return await callServer(action,params);}catch(err){
       lastError=err;
       if(!err.transient || attempt===retries)throw err;
       const lockRetryMs=err?.data?.code==='WORKBOOK_SYNC_IN_PROGRESS'?Math.min(5000,Math.max(1000,Number(err.data.retryAfterSeconds||3)*1000)):0;
-      const retryDelay=lockRetryMs|| (500*Math.pow(2,attempt)+Math.floor(Math.random()*250));
+      // Long delays are handled by the existing durable/offline retry mechanisms.
+      if(err.retryAfterMs>60000)throw err;
+      const delay=Math.max(lockRetryMs,err.retryAfterMs||0,500*2**attempt);
+      const retryDelay=delay+Math.floor(Math.random()*Math.min(1500,delay*.5));
       await new Promise(r=>setTimeout(r,retryDelay));
     }
   }
@@ -1080,8 +1259,7 @@ let opdUnlocked = false;
 function showDashboard() {
   document.getElementById('dashboardView').classList.remove('hidden');
   document.getElementById('opdListView').classList.add('hidden');
-  document.getElementById('btnDashboardNav').style.display = 'none';
-  document.getElementById('btnOpdListNav').style.display = 'inline-block';
+  selectAppView('btnDashboardNav');
   document.getElementById('btnAdd').style.display = 'none';
   document.getElementById('btnBackup').style.display = 'none';
   document.getElementById('btnClear').style.display = 'none';
@@ -1097,8 +1275,7 @@ function showOpdList() {
   }
   document.getElementById('dashboardView').classList.add('hidden');
   document.getElementById('opdListView').classList.remove('hidden');
-  document.getElementById('btnDashboardNav').style.display = 'inline-block';
-  document.getElementById('btnOpdListNav').style.display = 'none';
+  selectAppView('btnOpdListNav');
   const isAdmin=currentUser?.role==='admin';
   ['btnAdd','btnBackup','btnClear','btnDeleteYear','btnAddYear'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=isAdmin?'inline-block':'none';});
   render();
@@ -1111,7 +1288,7 @@ async function finishLogin(user){
   const badge=document.getElementById('currentUserLabel');
   if(badge){badge.style.display=currentUser?'inline-block':'none';badge.textContent=currentUser?`${currentUser.displayName||currentUser.username} · ${String(currentUser.role||'').toUpperCase()}`:'';}
   const logout=document.getElementById('btnLogout');if(logout)logout.style.display=currentUser?'inline-block':'none';
-  const accountNav=document.getElementById('btnAccountManagementNav');if(accountNav)accountNav.style.display=currentUser?.role==='admin'?'inline-block':'none';
+  const accountNav=document.getElementById('btnAccountManagementNav');if(accountNav)accountNav.style.display=currentUser?.role==='admin'?'inline-flex':'none';
   const pemdaNav=document.getElementById('btnPemdaWorkflow');if(pemdaNav)pemdaNav.style.display=currentUser?'inline-flex':'none';
   const pemdaPmNav=document.getElementById('btnPemdaPmKk');if(pemdaPmNav)pemdaPmNav.style.display=(currentUser&&['admin','irban','auditor','ppupd','bpkp'].includes(String(currentUser.role||'')))?'inline-flex':'none';
   document.getElementById('opdAccessOverlay').style.display='none';
@@ -1169,9 +1346,22 @@ document.getElementById('btnOpdAccessCancel').addEventListener('click', function
 });
 document.getElementById('btnLogout')?.addEventListener('click',async()=>{
   authEpoch++;apiReadRequests.clear();
+  clearTimeout(offlineFlushTimer);clearTimeout(modalDraftTimer);clearTimeout(saveTimer);
+  offlineSaveQueue=[];
+  appInitializedAfterAuth=false;
+  pendingUploadFiles.clear();
+  workbookBackgroundSyncAt.clear();
+  displayedYear=null;
+  bpkpScoreLoadedAt=0;bpkpOfficialScore=null;dashboardMode='internal';
+  document.getElementById('opdSearch').value='';
+  document.getElementById('tableBody').replaceChildren();
   try{await callServer('logout',{});}catch(e){console.warn('Logout server:',e.message);}finally{sessionStorage.removeItem(TAB_SESSION_KEY);}
   closeRealtimeSocket();currentUser=null;opdUnlocked=false;appInitializedAfterAuth=false;rows=[];
-  document.getElementById('setdaDialog')?.remove();document.getElementById('setdaEntry')?.remove();
+  document.getElementById('setdaDialog')?.remove();
+  for(const id of ['setdaEntry','setdaDashboardPanel','pemdaSetdaPanel']) {
+    const panel=document.getElementById(id);if(panel)panel.hidden=true;
+  }
+  document.getElementById('btnSetdaPartsNav').style.display='none';
   const pemdaNav=document.getElementById('btnPemdaWorkflow');if(pemdaNav)pemdaNav.style.display='none';
   const pemdaPmNav=document.getElementById('btnPemdaPmKk');if(pemdaPmNav)pemdaPmNav.style.display='none';
   const accountNav=document.getElementById('btnAccountManagementNav');if(accountNav)accountNav.style.display='none';
@@ -1230,7 +1420,9 @@ function computedTitle(row,key){
 async function syncKkComputedValues(row, silent=false){
   if(!row?.id)return null;
   try{
-    const res=await callServerWithRetry('syncKkComputedValues',{opdId:row.id,year:currentYear},2);
+    const epoch=authEpoch, year=currentYear;
+    const res=await callServerWithRetry('syncKkComputedValues',{opdId:row.id,year,background:silent},2);
+    if(epoch!==authEpoch||year!==currentYear||res?.status==='stale')return null;
     if(res?.computed){
       const before={nilaiMaturitas:row.nilaiMaturitas,mri:row.mri,iepk:row.iepk,nilaiKapabilitasApip:row.nilaiKapabilitasApip,source:row.computedWorkbook?.source,spreadsheetId:row.computedWorkbook?.spreadsheetId,status:row.computedWorkbook?.status};
       row.computedWorkbook=res.computed;
@@ -1240,7 +1432,7 @@ async function syncKkComputedValues(row, silent=false){
       row.iepk=Number.isFinite(Number(v.iepk))&&Number(v.iepk)>0?Number(v.iepk):null;
       row.nilaiKapabilitasApip=Number.isFinite(Number(v.nilaiKapabilitasApip))&&Number(v.nilaiKapabilitasApip)>0?Number(v.nilaiKapabilitasApip):null;
       const changed=['nilaiMaturitas','mri','iepk','nilaiKapabilitasApip'].some(k=>Number(before[k]??0)!==Number(row[k]??0)) || before.source!==res.computed.source || before.spreadsheetId!==res.computed.spreadsheetId || before.status!==res.computed.status;
-      if(changed&&!silent){render();updateKpisLocal();}
+      if(changed&&!silent)render(new Set([String(row.id)]));
       return res.computed;
     }
   }catch(err){ if(!silent) console.warn('Sinkronisasi nilai workbook gagal:',err); }
@@ -1250,15 +1442,30 @@ let computedSyncBusy=false;
 async function backgroundSyncKkComputedValues(){
   if(computedSyncBusy || !Array.isArray(rows) || !rows.length)return;
   computedSyncBusy=true;
+  const epoch=authEpoch, year=currentYear;
   try{
     // Batasi dua OPD sekaligus agar tidak menekan API Google Sheets/Cloudflare saat dashboard besar.
     for(let i=0;i<rows.length;i+=2){
-      const chunk=rows.slice(i,i+2).filter(r=>r?.kkPmData?.workbook?.workbookSpreadsheetId || r?.kkPmData?.workbookSpreadsheetId || r?.kkData?.workbookSpreadsheetId || r?.kkData?.spreadsheetId);
+      if (document.hidden || !currentUser || epoch!==authEpoch || currentYear!==year) {
+        workbookBackgroundSyncAt.delete(String(year));
+        break;
+      }
+      const chunk=rows.slice(i,i+2).filter(r=>{
+        const source=r?.kkPmData?.workbook?.workbookSpreadsheetId || r?.kkPmData?.workbookSpreadsheetId ||
+          r?.kkData?.workbookSpreadsheetId || r?.kkData?.spreadsheetId;
+        const last=r?.computedWorkbook;
+        const age=Date.now()-Number(last?.syncedAt);
+        return source && !(last?.spreadsheetId===source && last.status==='ok' && age>=0 && age<60000);
+      });
       if(!chunk.length)continue;
       const before=chunk.map(r=>({id:r.id,vals:{nilaiMaturitas:r.nilaiMaturitas,mri:r.mri,iepk:r.iepk,nilaiKapabilitasApip:r.nilaiKapabilitasApip},source:r.computedWorkbook?.source,spreadsheetId:r.computedWorkbook?.spreadsheetId,status:r.computedWorkbook?.status}));
       await Promise.all(chunk.map(r=>syncKkComputedValues(r,true)));
       const changed=chunk.some(r=>{const b=before.find(x=>x.id===r.id)||{};return ['nilaiMaturitas','mri','iepk','nilaiKapabilitasApip'].some(k=>Number(b.vals?.[k]??0)!==Number(r[k]??0)) || b.source!==r.computedWorkbook?.source || b.spreadsheetId!==r.computedWorkbook?.spreadsheetId || b.status!==r.computedWorkbook?.status;});
-      if(changed){ render(); updateKpisLocal(); }
+      if(changed && year===currentYear && epoch===authEpoch) {
+        const ids=chunk.map(r=>String(r.id));
+        if(dashboardBusy()) ids.forEach(id=>scheduleRealtimeRefresh('Nilai workbook',id));
+        else render(new Set(ids));
+      }
     }
   }finally{computedSyncBusy=false;}
 }
@@ -1271,15 +1478,51 @@ let workbookBackgroundSyncTimer=null;
 function scheduleBackgroundWorkbookSync(){
   const year=String(currentYear),now=Date.now();
   if(document.hidden||workbookBackgroundSyncTimer||now-(workbookBackgroundSyncAt.get(year)||0)<900000)return;
-  workbookBackgroundSyncAt.set(year,now);
   workbookBackgroundSyncTimer=setTimeout(()=>{
     workbookBackgroundSyncTimer=null;
-    if(document.hidden||String(currentYear)!==year)return;
+    if(!currentUser||document.hidden||String(currentYear)!==year)return;
+    workbookBackgroundSyncAt.set(year, Date.now());
     backgroundSyncKkComputedValues().catch(err=>console.warn('Penyegaran workbook tertunda:',err));
-  },5000+Math.floor(Math.random()*7500));
+  },5000+Math.floor(Math.random()*15000));
 }
 
 // ====== LOAD DATA ======
+function normalizeDashboardRow(r){
+  const row = {
+    ...r,
+    nilaiMaturitas:(r.nilaiMaturitas??null),
+    nilaiKapabilitasApip:(r.nilaiKapabilitasApip??null),
+    mri:(r.nilaiMRI??r.mri??null),
+    iepk:(r.nilaiIEPK??r.iepk??null),
+    computedWorkbook:r.computedWorkbook||{},
+    workbookEvidenceSummary:r.workbookEvidenceSummary||{totalFiles:0,evidenceGroups:0,verifiedFiles:0,reviewedFiles:0,syncedFiles:0},
+    rtp:r.rtp||'Belum',
+    status:r.status||'Belum',
+    assessmentStatus:r.assessment_status||r.assessmentStatus||'Belum Mengisi',
+    evidence:r.evidence||'Belum',
+    qaApip:r.qaApip||'Belum',
+    kkData:r.kkData||{},
+    kkRtpData:r.kkRtpData||{},
+    kkPmData:r.kkPmData||{},
+    kkPmSummary:r.kkPmSummary||{total:183,evaluated:0,na:0,pending:183,sum:0,percentage:0,completion:0,status:'Belum'},
+    rtpEvidence:Array.isArray(r.rtpEvidence)?r.rtpEvidence:[],
+    rtpEvidenceFolder:r.rtpEvidenceFolder||'Evidence RTP',
+    pmSpipReports:Array.isArray(r.pmSpipReports)?r.pmSpipReports:[],
+    pmSpipFolder:r.pmSpipFolder||'Laporan Hasil PM SPIP',
+    rrRtpReports:Array.isArray(r.rrRtpReports)?r.rrRtpReports:[],
+    rrRtpFolder:r.rrRtpFolder||'Laporan Pemantauan RR_RTP',
+    strukturProsesStatus:r.strukturProsesStatus||'Belum'
+  };
+  const bd = getRowStructureProcessBreakdown(row);
+  row.nilaiStrukturProses = bd.value;
+  row.sa = row.nilaiStrukturProses;
+  row.structureProcessBreakdown = bd;
+  return row;
+}
+
+function compareDashboardRows(a,b){ const x=(Number(computedValueOf(b,'nilaiMaturitas'))||0)-(Number(computedValueOf(a,'nilaiMaturitas'))||0); return x || (parseFloat(b.nilaiStrukturProses)||0)-(parseFloat(a.nilaiStrukturProses)||0); }
+
+let displayedYear = null;
 const dashboardLoads=new Map();
 function loadData(options={}){
   if(!currentUser)return Promise.resolve();
@@ -1289,53 +1532,48 @@ function loadData(options={}){
   dashboardLoads.set(key,job);return job;
 }
 async function loadDataOnce(options={}) {
-  const requestEpoch=authEpoch,requestUser=currentUser;
+  const requestEpoch=authEpoch,requestUser=currentUser,revision=++dashboardRevision;
   const status = document.getElementById('saveStatus');
-  status.textContent = '⏳ Memuat data...';
-  const previousRows = Array.isArray(rows) ? rows : [];
+  setUiLabel(status,'clock','Memuat data...');
   const year = document.getElementById('yearSelect').value;
+  const previousRows = Array.isArray(rows) ? rows : [];
+  const newYear = displayedYear && year !== displayedYear;
+  if (newYear) {
+    rows = [];
+    render();
+  }
   currentYear = year;
+  if(year!==bpkpScoreLoadedYear)bpkpOfficialScore=null;
   document.getElementById('currentYearLabel').textContent = year;
   if (realtimeConnectingYear !== String(year)) connectRealtime();
   
   try {
-    const data = await callServer('getData', { year });
+    const data = await callServer('getData', { year, format:'dashboard-v2' });
     if(requestEpoch!==authEpoch||requestUser!==currentUser||year!==document.getElementById('yearSelect').value)return;
     if(!Array.isArray(data))throw new Error('Format data dashboard tidak valid.');
-    rows = [];
-    if (Array.isArray(data)) {
-      rows = data.map(r => {
-        const row = { ...r, nilaiMaturitas:(r.nilaiMaturitas??null), nilaiKapabilitasApip:(r.nilaiKapabilitasApip??null), mri:(r.nilaiMRI??r.mri??null), iepk:(r.nilaiIEPK??r.iepk??null), computedWorkbook:r.computedWorkbook||{}, workbookEvidenceSummary:r.workbookEvidenceSummary||{totalFiles:0,evidenceGroups:0,verifiedFiles:0,reviewedFiles:0,syncedFiles:0}, rtp:r.rtp||'Belum', status:r.status||'Belum', assessmentStatus:r.assessment_status||r.assessmentStatus||'Belum Mengisi', evidence:r.evidence||'Belum', qaApip:r.qaApip||'Belum', kkData:r.kkData||{}, kkRtpData:r.kkRtpData||{}, kkPmData:r.kkPmData||{},kkPmSummary:r.kkPmSummary||{total:183,evaluated:0,na:0,pending:183,sum:0,percentage:0,completion:0,status:'Belum'}, rtpEvidence:Array.isArray(r.rtpEvidence)?r.rtpEvidence:[], rtpEvidenceFolder:r.rtpEvidenceFolder||'Evidence RTP', pmSpipReports:Array.isArray(r.pmSpipReports)?r.pmSpipReports:[], pmSpipFolder:r.pmSpipFolder||'Laporan Hasil PM SPIP', rrRtpReports:Array.isArray(r.rrRtpReports)?r.rrRtpReports:[], rrRtpFolder:r.rrRtpFolder||'Laporan Pemantauan RR_RTP', strukturProsesStatus:r.strukturProsesStatus||'Belum' };
-        const bd = getRowStructureProcessBreakdown(row);
-        row.nilaiStrukturProses = bd.value;
-        row.sa = row.nilaiStrukturProses;
-        row.structureProcessBreakdown = getRowStructureProcessBreakdown(row);
-        return row;
-      });
-      rows.sort((a,b)=>{ const x=(Number(computedValueOf(b,'nilaiMaturitas'))||0)-(Number(computedValueOf(a,'nilaiMaturitas'))||0); return x || (parseFloat(b.nilaiStrukturProses)||0)-(parseFloat(a.nilaiStrukturProses)||0); });
-      applyOfflineQueueToRows();
-    } else {
-      console.warn('Data bukan array, rows diset kosong', data);
+    if(options.background && (dashboardBusy()||revision!==dashboardRevision)){
+      status.textContent='';
+      scheduleRealtimeRefresh('Perubahan saat memuat');
+      return;
     }
-    originalRows = JSON.parse(JSON.stringify(rows));
-    status.textContent = '✅ Data dimuat';
-    setTimeout(() => { status.textContent = ''; }, 1500);
+    rows = data.map(normalizeDashboardRow).sort(compareDashboardRows);
+    displayedYear = year;
+    applyOfflineQueueToRows();
+    setUiLabel(status,'check','Data dimuat');
+    setTimeout(() => { if(status.textContent==='Data dimuat')status.textContent=''; }, 1500);
     render();
-    updateKpisLocal();
     setDashboardMode(dashboardMode);
     // Optional KPI and Google Sheets refresh happen *after* the screen is ready.
-    loadBpkpOfficialScore(true).catch(err=>console.warn('KPI BPKP belum diperbarui:',err));
+    loadBpkpOfficialScore(!options.background).catch(err=>console.warn('KPI BPKP belum diperbarui:',err));
     scheduleBackgroundWorkbookSync();
   } catch (e) {
     if(requestEpoch!==authEpoch||requestUser!==currentUser||year!==document.getElementById('yearSelect').value)return;
-    status.textContent = '⚠️ ' + e.message;
+    setUiLabel(status,'alert',e.message);
     console.error(e);
-    // JANGAN pernah mengosongkan UI hanya karena satu request GET gagal.
-    // Pertahankan data yang sedang tampil dan overlay-kan antrean offline.
-    rows = Array.isArray(previousRows) ? previousRows : [];
+    // Preserve same-year data on errors. Never display another year's rows as editable.
+    rows = newYear ? [] : previousRows;
     applyOfflineQueueToRows();
-    render();
-    updateKpisLocal();
+    if(!options.background)render();
     if(options.throwOnError)throw e;
   }
 }
@@ -1381,7 +1619,6 @@ function calculateSA(row) {
 // ====== HITUNG KPI LOKAL ======
 function updateKpisLocal(){
   const total = rows.length;
-  const avgAll = field => total ? rows.reduce((sum,r)=>sum + (Number(r[field]) || 0),0) / total : 0;
   const avgFilled = field => { const a=rows.map(r=>Number(computedValueOf(r,field))).filter(v=>Number.isFinite(v)&&v>0); return a.length?a.reduce((x,y)=>x+y,0)/a.length:0; };
   const pct=(n,d)=>d?Math.round(n/d*100):0;
   const struktur = rows.map(r=>Number(getRowStructureProcessBreakdown(r).value)||0);
@@ -1454,10 +1691,23 @@ function applyDashboardModeToKpis(){
 async function loadBpkpOfficialScore(force=false){
   const year=String(currentYear||document.getElementById('yearSelect')?.value||'2026');
   if(!force&&bpkpScoreLoadedYear===year&&Date.now()-bpkpScoreLoadedAt<60000){applyDashboardModeToKpis();return bpkpOfficialScore;}
-  try{const response=await callServer('getBpkpOfficialScore',{year});bpkpOfficialScore=response.score||null;bpkpScoreLoadedAt=Date.now();bpkpScoreLoadedYear=year;applyDashboardModeToKpis();return bpkpOfficialScore;}
+  const epoch=authEpoch;
+  try{
+    const response=await callServer('getBpkpOfficialScore',{year});
+    if(epoch!==authEpoch||String(currentYear)!==year)return null;
+    bpkpOfficialScore=response.score||null;
+    bpkpScoreLoadedAt=Date.now();
+    bpkpScoreLoadedYear=year;
+    setDashboardMode(dashboardMode);
+    return bpkpOfficialScore;
+  }
   catch(err){console.warn('Nilai resmi BPKP belum dapat dimuat:',err.message);return null;}
 }
-function setDashboardMode(mode){dashboardMode=mode==='bpkp'?'bpkp':'internal';const internal=document.getElementById('modeInternalBtn'),official=document.getElementById('modeBpkpBtn'),banner=document.getElementById('dashboardModeBanner');if(internal)internal.classList.toggle('active',dashboardMode==='internal');if(official)official.classList.toggle('active',dashboardMode==='bpkp');if(banner){banner.className='dashboard-mode-banner '+(dashboardMode==='bpkp'?(Number(bpkpOfficialScore?.finalized||0)===1?'official':'pending'):'internal');banner.textContent=dashboardMode==='internal'?'Menampilkan data berjalan / Self-Assessment per OPD. Nilai mandiri tidak sama dengan nilai final Pemda.':(Number(bpkpOfficialScore?.finalized||0)===1?`Data Resmi Hasil Evaluasi BPKP RI Tahun ${currentYear} · Dicatat oleh ${bpkpOfficialScore.updated_by||'Admin Inspektorat'}${bpkpOfficialScore.updated_at?' · '+new Date(Number(bpkpOfficialScore.updated_at)).toLocaleDateString('id-ID'):''}`:`Mode hasil resmi BPKP — nilai Tahun ${currentYear} belum difinalisasi; nilai mandiri OPD tidak ditampilkan sebagai nilai resmi.`);}applyDashboardModeToKpis();}
+function setDashboardMode(mode){
+  document.getElementById('dashboardView').dataset.mode = mode==='bpkp'?'bpkp':'internal';
+  document.getElementById('modeInternalBtn').setAttribute('aria-pressed',String(mode!=='bpkp'));
+  document.getElementById('modeBpkpBtn').setAttribute('aria-pressed',String(mode==='bpkp'));
+  dashboardMode=mode==='bpkp'?'bpkp':'internal';const internal=document.getElementById('modeInternalBtn'),official=document.getElementById('modeBpkpBtn'),banner=document.getElementById('dashboardModeBanner');if(internal)internal.classList.toggle('active',dashboardMode==='internal');if(official)official.classList.toggle('active',dashboardMode==='bpkp');if(banner){banner.className='dashboard-mode-banner '+(dashboardMode==='bpkp'?(Number(bpkpOfficialScore?.finalized||0)===1?'official':'pending'):'internal');banner.textContent=dashboardMode==='internal'?'Nilai mandiri OPD masih berjalan. Nilai resmi Pemda tersedia pada Hasil Resmi BPKP.':(Number(bpkpOfficialScore?.finalized||0)===1?`Data Resmi Hasil Evaluasi BPKP RI Tahun ${currentYear} · Dicatat oleh ${bpkpOfficialScore.updated_by||'Admin Inspektorat'}${bpkpOfficialScore.updated_at?' · '+new Date(Number(bpkpOfficialScore.updated_at)).toLocaleDateString('id-ID'):''}`:`Mode hasil resmi BPKP — nilai Tahun ${currentYear} belum difinalisasi; nilai mandiri OPD tidak ditampilkan sebagai nilai resmi.`);}applyDashboardModeToKpis();}
 
 // ====== SAVE DATA ======
 function debounceSave() {
@@ -1469,23 +1719,23 @@ async function saveData() {
   if (isSaving) { pendingSave = true; return; }
   isSaving = true;
   const status = document.getElementById('saveStatus');
-  if (status) status.textContent = '⏳ Menyimpan...';
+  if (status) setUiLabel(status,'clock','Menyimpan...');
   const year = currentYear;
   try {
     if (!Array.isArray(rows)) rows = [];
-    const result = await callServer('saveData', { rows: JSON.stringify(rows), year });
+    const fields = rows.map(({id,opd,evidence,qaApip,rtp,status})=>({id,opd,evidence,qaApip,rtp,status}));
+    const result = await callServer('saveData', { rows: JSON.stringify(fields), year });
     if (result.status === 'error') throw new Error(result.message);
-    if (status) status.textContent = '✅ Data tersimpan';
-    originalRows = JSON.parse(JSON.stringify(rows));
+    if (status) setUiLabel(status,'check','Data tersimpan');
     updateKpisLocal();
-    setTimeout(() => { if (status && status.textContent.startsWith('✅')) status.textContent = ''; }, 2000);
+    setTimeout(() => { if (status && status.textContent==='Data tersimpan') status.textContent = ''; }, 2000);
   } catch (err) {
     if (isNetworkError(err) || !navigator.onLine || err.transient) {
       queueCurrentRowsForAutosave(err.message || 'Koneksi bermasalah');
-      if (status) status.textContent = `📴 Tersimpan di perangkat — akan disinkronkan otomatis`;
+      if (status) status.textContent = `Tersimpan di perangkat — akan disinkronkan otomatis`;
       return;
     }
-    if (status) status.textContent = '⚠️ ' + err.message;
+    if (status) setUiLabel(status,'alert',err.message);
     throw err;
   } finally {
     isSaving = false;
@@ -1504,19 +1754,39 @@ function getAssessmentEvidenceScopeSummary(row){
 }
 
 // ====== RENDER TABEL ======
-// PERUBAHAN KEAMANAN: GANTI FUNGSI RENDER DENGAN VERSI YANG MENGGUNAKAN escapeHtml
-function render() {
-  if(typeof renderSetdaEntry==='function')renderSetdaEntry();
+// Keep unaffected rows and their controls mounted during realtime updates.
+function render(changedIds) {
+  if (typeof renderSetdaEntry==='function') renderSetdaEntry();
+  if (!Array.isArray(rows)) rows=[];
+  updateKpisLocal();
+  if (document.getElementById('opdListView').classList.contains('hidden')) return;
   const tbody = document.getElementById('tableBody');
   const empty = document.getElementById('emptyState');
-  if (!Array.isArray(rows)) {
-    console.error('rows bukan array di render, diset kosong');
-    rows = [];
+  empty.style.display = rows.length ? 'none' : 'block';
+  if (changedIds instanceof Set && tbody.children.length === rows.length) {
+    const nodes = new Map(Array.from(tbody.rows, node => [node.dataset.opd, node]));
+    for (const [index, row] of rows.entries()) {
+      const id = String(row.id);
+      let node = nodes.get(id);
+      if (!node || changedIds.has(id)) {
+        const template = document.createElement('template');
+        template.innerHTML = dashboardRowHtml(row,index);
+        const next = template.content.firstElementChild;
+        if (node) node.replaceWith(next);
+        node = next;
+      }
+      if (node !== tbody.children[index]) tbody.insertBefore(node,tbody.children[index]||null);
+      const number = String(index+1);
+      if (node.cells[0].textContent !== number) node.cells[0].textContent = number;
+    }
+    while(tbody.children.length>rows.length) tbody.lastElementChild.remove();
+  } else {
+    tbody.innerHTML = rows.map(dashboardRowHtml).join('');
   }
-  if (rows.length === 0) { tbody.innerHTML = ''; empty.style.display = 'block'; }
-  else {
-    empty.style.display = 'none';
-    tbody.innerHTML = rows.map((r, index) => {
+  filterOpdList();
+}
+
+function dashboardRowHtml(r,index) {
       const structureBreakdown = getRowStructureProcessBreakdown(r);
       const hasAuthoritativeLevels = r && r.parameterLevels && typeof r.parameterLevels === 'object';
       const struktur = hasAuthoritativeLevels ? Number(structureBreakdown.value || 0) : Number(r.nilaiStrukturProses ?? structureBreakdown.value) || 0;
@@ -1524,7 +1794,6 @@ function render() {
       r.sa = struktur;
       r.structureProcessBreakdown = structureBreakdown;
       const totalParams = PARAM_LIST.length || 43;
-      const wbEv = r.workbookEvidenceSummary || {totalFiles:0,evidenceGroups:0,verifiedFiles:0,syncedFiles:0};
       const scopedEvidence = getAssessmentEvidenceScopeSummary(r);
       const countEvidence = Number(scopedEvidence.groups||0);
       const evidenceFiles = Number(scopedEvidence.files||0);
@@ -1533,9 +1802,9 @@ function render() {
       const strukturStatus = verifiedParams >= scopeTotal ? 'Selesai' : (verifiedParams > 0 ? 'Proses' : 'Belum');
       let badgeClass = countEvidence >= scopeTotal ? 'badge-lengkap' : (countEvidence > 0 ? 'badge-sebagian' : 'badge-kosong');
       let badgeLabel = countEvidence >= scopeTotal ? `Lengkap (${countEvidence}/${scopeTotal})` : (countEvidence > 0 ? `Sebagian (${countEvidence}/${scopeTotal})` : `Belum (0/${scopeTotal})`);
-      return `<tr>
+      return `<tr data-opd="${escapeHtml(r.id)}">
         <td style="text-align:center;">${index + 1}</td>
-        <td><div style="display:flex; align-items:center; gap:8px;"><span style="font-weight:500;">${escapeHtml(r.opd || 'Tanpa Nama')}</span>${currentUser?.role==='admin'?`<button class="btn-edit-name" data-id="${escapeHtml(r.id)}" title="Ubah Nama" style="background:none;border:none;cursor:pointer;font-size:18px;padding:0;">✏️</button>`:''}</div></td>
+        <td><div style="display:flex; align-items:center; gap:8px;"><span style="font-weight:500;">${escapeHtml(r.opd || 'Tanpa Nama')}</span>${currentUser?.role==='admin'?`<button class="btn-edit-name" data-id="${escapeHtml(r.id)}" title="Ubah Nama" aria-label="Ubah nama OPD" style="background:none;border:none;cursor:pointer;font-size:18px;padding:0;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-edit"/></svg></button>`:''}</div></td>
         <td>${selectHtml(r.id,'assessmentStatus',r.assessmentStatus||'Belum Mengisi',['Belum Mengisi','Proses Pengisian','Proses Review','Selesai Verifikasi'])}</td>
         <td><div class="computed-value-cell" title="${escapeHtml(computedTitle(r,'nilaiMaturitas'))}">${computedDisplay(r,'nilaiMaturitas')}<small>otomatis</small></div></td>
         <td><div class="computed-value-cell" title="${escapeHtml(computedTitle(r,'mri'))}">${computedDisplay(r,'mri')}<small>otomatis</small></div></td>
@@ -1544,25 +1813,21 @@ function render() {
         <td>${selectHtml(r.id,'status',r.status,['Selesai','Proses','Belum'])}</td>
         <td>${selectHtml(r.id,'evidence',r.evidence,['Lengkap','Sebagian','Belum'])}</td>
         <td>${selectHtml(r.id,'rtp',r.rtp,['Selesai','Belum'])}</td>
-        <td><input class="auto-structure-value" type="number" data-id="${r.id}" value="${Number(struktur).toFixed(2)}" readonly aria-label="Nilai Struktur dan Proses otomatis" title="Otomatis dari evidence yang diterima, denominator 43 parameter"></td>
+        <td><input class="auto-structure-value" type="number" data-id="${escapeHtml(r.id)}" value="${Number(struktur).toFixed(2)}" readonly aria-label="Nilai Struktur dan Proses otomatis" title="Otomatis dari evidence yang diterima, denominator 43 parameter"></td>
         <td><span class="badge ${strukturStatus==='Selesai'?'badge-lengkap':(strukturStatus==='Proses'?'badge-sebagian':'badge-kosong')}">${strukturStatus}</span></td>
         <td><span class="badge ${badgeClass}" title="Evidence Struktur & Proses workbook: 55 grup merged dari KK3.1–KK3.4">${badgeLabel}</span></td>
-        <td><div class="evidence-cell"><button class="btn-detail" data-id="${r.id}" title="Evidence Struktur dan Proses">📁</button><span class="structure-evidence-summary" data-id="${r.id}">${(evidenceFiles?(Number(scopedEvidence.verifiedFiles||0)/evidenceFiles*100):0).toFixed(0)}%<small>${evidenceFiles} file · ${countEvidence}/${scopeTotal} grup sesuai T${assessmentAllowedTargets(r)[0]==='T1'&&assessmentAllowedTargets(r).length===1?'1':assessmentAllowedTargets(r).join('+')}</small></span></div></td>
-        <td><div class="qa-apip-table-cell"><button class="btn-qa-apip" data-id="${r.id}" title="Penjaminan Kualitas / Quality Assurance APIP">🛡️</button><span class="qa-apip-table-summary" data-id="${r.id}">${Number(r.qaApipSummary?.percentage||0).toFixed(2)}%<small>${Number(r.qaApipSummary?.checked??r.qaApipSummary?.evaluated??0)}/${Number(r.qaApipSummary?.total??0)} file dinilai · ${Number(r.qaApipSummary?.evidenceFiles||0)} sumber</small></span></div></td>
-        <td><button class="btn-kk" data-id="${r.id}" title="Buka Spreadsheet Kertas Kerja SPIP">📊</button></td>
-        <td><div class="kk-pm-table-cell"><button class="btn-kk-pm-spip" data-id="${r.id}" title="Buka Kertas Kerja PM SPIP">📝</button><span class="kk-pm-table-summary" data-id="${r.id}">${Number(r.kkPmSummary?.percentage||0).toFixed(2)}%<small>${Number(r.kkPmSummary?.evaluated||0)}/${Number(r.kkPmSummary?.total||183)} parameter</small></span></div></td>
-        <td><button class="btn-report-pm" data-id="${r.id}" title="Upload Laporan Hasil PM SPIP">📄</button><div class="report-count pm">${Array.isArray(r.pmSpipReports)?r.pmSpipReports.length:0}</div></td>
+        <td><div class="evidence-cell"><button class="btn-detail" data-id="${escapeHtml(r.id)}" title="Evidence Struktur dan Proses"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-folder"/></svg></button><span class="structure-evidence-summary" data-id="${escapeHtml(r.id)}">${(evidenceFiles?(Number(scopedEvidence.verifiedFiles||0)/evidenceFiles*100):0).toFixed(0)}%<small>${evidenceFiles} file · ${countEvidence}/${scopeTotal} grup · ${assessmentAllowedTargets(r).join('+')}</small></span></div></td>
+        <td><div class="qa-apip-table-cell"><button class="btn-qa-apip" data-id="${escapeHtml(r.id)}" aria-label="Penjaminan Kualitas APIP" title="Penjaminan Kualitas / Quality Assurance APIP"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg></button><span class="qa-apip-table-summary" data-id="${escapeHtml(r.id)}">${Number(r.qaApipSummary?.percentage||0).toFixed(2)}%<small>${Number(r.qaApipSummary?.checked??r.qaApipSummary?.evaluated??0)}/${Number(r.qaApipSummary?.total??0)} file dinilai · ${Number(r.qaApipSummary?.evidenceFiles||0)} sumber</small></span></div></td>
+        <td><button class="btn-kk" data-id="${escapeHtml(r.id)}" title="Buka Spreadsheet Kertas Kerja SPIP"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg></button></td>
+        <td><div class="kk-pm-table-cell"><button class="btn-kk-pm-spip" data-id="${escapeHtml(r.id)}" title="Buka Kertas Kerja PM SPIP"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-note"/></svg></button><span class="kk-pm-table-summary" data-id="${escapeHtml(r.id)}">${Number(r.kkPmSummary?.percentage||0).toFixed(2)}%<small>${Number(r.kkPmSummary?.evaluated||0)}/${Number(r.kkPmSummary?.total||183)} parameter</small></span></div></td>
+        <td><button class="btn-report-pm" data-id="${escapeHtml(r.id)}" title="Upload Laporan Hasil PM SPIP"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-file"/></svg></button><div class="report-count pm">${Array.isArray(r.pmSpipReports)?r.pmSpipReports.length:0}</div></td>
         ${riskDashboardCells(r)}
-        <td><button class="btn-kk-rtp" data-id="${r.id}" title="Buka Spreadsheet Kertas Kerja RTP">📋</button></td>
-        <td><button class="btn-report-rr" data-id="${r.id}" title="Upload Laporan Pemantauan RR_RTP">📄</button><div class="report-count rr">${Array.isArray(r.rrRtpReports)?r.rrRtpReports.length:0}</div></td>
-        <td><div class="evidence-cell"><button class="btn-rtp-evidence" data-id="${r.id}" title="Evidence RTP dan alur verifikasi">📤</button><span class="rtp-evidence-summary" data-id="${r.id}">${getRtpEvidenceVerificationSummary(r).percentage.toFixed(0)}%<small>${getRtpEvidenceVerificationSummary(r).total} file</small></span></div></td>
-        <td><button class="btn-lhe-followup" data-id="${escapeHtml(r.id)}" title="Tindak Lanjut LHE SPIP tahun ${Number(currentYear)} dan ${Number(currentYear)-1}">🧾 <small>${Number(r.lheFollowupCount||0)} butir</small></button></td>
-        <td>${currentUser?.role==='admin'?`<button class="del-btn" data-id="${escapeHtml(r.id)}" title="Hapus">&times;</button>`:''}</td>
+        <td><button class="btn-kk-rtp" data-id="${escapeHtml(r.id)}" title="Buka Spreadsheet Kertas Kerja RTP"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clipboard"/></svg></button></td>
+        <td><button class="btn-report-rr" data-id="${escapeHtml(r.id)}" title="Upload Laporan Pemantauan RR_RTP"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-file"/></svg></button><div class="report-count rr">${Array.isArray(r.rrRtpReports)?r.rrRtpReports.length:0}</div></td>
+        <td><div class="evidence-cell"><button class="btn-rtp-evidence" data-id="${escapeHtml(r.id)}" title="Evidence RTP dan alur verifikasi"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-upload"/></svg></button><span class="rtp-evidence-summary" data-id="${escapeHtml(r.id)}">${getRtpEvidenceVerificationSummary(r).percentage.toFixed(0)}%<small>${getRtpEvidenceVerificationSummary(r).total} file</small></span></div></td>
+        <td><button class="btn-lhe-followup" data-id="${escapeHtml(r.id)}" title="Tindak Lanjut LHE SPIP tahun ${Number(currentYear)} dan ${Number(currentYear)-1}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-receipt"/></svg> <small>${Number(r.lheFollowupCount||0)} butir</small></button></td>
+        <td>${currentUser?.role==='admin'?`<button class="del-btn" data-id="${escapeHtml(r.id)}" title="Hapus OPD" aria-label="Hapus OPD"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg></button>`:''}</td>
       </tr>`;
-    }).join('');
-  }
-  attachHandlers();
-  updateKpisLocal();
 }
 
 function selectHtml(id, field, value, options) {
@@ -1574,96 +1839,64 @@ function selectHtml(id, field, value, options) {
   return `<select data-id="${escapeHtml(id)}" data-field="${field}" ${disabled?'disabled':''}>${opts}</select>`;
 }
 
-function attachHandlers() {
-  function showIndicator(target, text, className) {
-    let ind = target.parentNode.querySelector('.save-indicator');
-    if (!ind) {
-      ind = document.createElement('span');
-      ind.className = 'save-indicator';
-      target.parentNode.appendChild(ind);
-    }
-    ind.textContent = text;
-    ind.className = 'save-indicator ' + className;
-    if (className === 'success' || className === 'error') {
-      setTimeout(() => {
-        ind.remove();
-      }, 2000);
-    }
+// Delegate once. Serialize edits per field without blocking other OPDs.
+function showIndicator(target, text, className) {
+  let ind = target.parentNode.querySelector('.save-indicator');
+  if (!ind) {
+    ind = document.createElement('span');
+    ind.setAttribute('role','status');
+    target.parentNode.appendChild(ind);
   }
-
-  document.querySelectorAll('input[data-id]').forEach(el => {
-    if (!['nilaiMaturitas','mri','iepk','nilaiKapabilitasApip'].includes(el.dataset.field)) return;
-    return;
-    el.onchange = (e) => {
-      const id = e.target.dataset.id;
-      const field = e.target.dataset.field;
-      const row = rows.find(r => r.id === id);
-      if (!row) return;
-      let val = e.target.value;
-      if (['nilaiMaturitas','mri','iepk','nilaiKapabilitasApip'].includes(field)) val = Math.max(0, Math.min(5, parseFloat(val) || 0));
-      else val = e.target.value;
-      row[field] = val;
-
-      showIndicator(e.target, '⏳ Menyimpan...', 'saving');
-
-      callServerWithRetry('saveField', { opdId: id, field: field, value: val, year: currentYear }, 3)
-        .then(res => {
-          if (res.status === 'error') {
-            showIndicator(e.target, '✗ Gagal', 'error');
-            console.error('Gagal simpan field:', res.message);
-          } else {
-            showIndicator(e.target, '✓', 'success');
-          }
-        })
-        .catch(err => {
-          if (isNetworkError(err) || !navigator.onLine || err.transient) {
-            queueOfflineSave('saveField', { opdId: id, field: field, value: val, year: currentYear }, err.message);
-            showIndicator(e.target, '📴 Tersimpan lokal', 'saving');
-          } else {
-            showIndicator(e.target, '✗ Gagal', 'error');
-          }
-          console.error('Error saveField:', err);
-        });
-    };
-  });
-
-  document.querySelectorAll('select[data-id]').forEach(el => {
-    el.onchange = (e) => {
-      const id = e.target.dataset.id;
-      const field = e.target.dataset.field;
-      const row = rows.find(r => r.id === id);
-      if (!row) return;
-      const previousValue=row[field];
-      row[field] = e.target.value;
-      if(field==='assessmentStatus'){
-        if(!['admin','irban'].includes(currentUser?.role)){row[field]=previousValue||'Belum Mengisi';e.target.value=row[field];return;}
-        showIndicator(e.target,'⏳ Menyimpan...','saving');
-        callServerWithRetry('saveAssessmentStatus',{opdId:id,assessmentStatus:e.target.value,year:currentYear},2).then(()=>{row.assessmentStatus=e.target.value;showIndicator(e.target,'✓','success');updateAssessmentProgress();}).catch(err=>{row.assessmentStatus=previousValue||'Belum Mengisi';e.target.value=row.assessmentStatus;showIndicator(e.target,'✗ Gagal','error');alert('Status tidak tersimpan: '+err.message);});
-        return;
-      }
-      showIndicator(e.target, '⏳ Menyimpan...', 'saving');
-
-      callServerWithRetry('saveField', { opdId: id, field: field, value: e.target.value, year: currentYear }, 3)
-        .then(res => {
-          if (res.status === 'error') {
-            showIndicator(e.target, '✗ Gagal', 'error');
-            console.error('Gagal simpan field:', res.message);
-          } else {
-            showIndicator(e.target, '✓', 'success');
-          }
-        })
-        .catch(err => {
-          if (isNetworkError(err) || !navigator.onLine || err.transient) {
-            queueOfflineSave('saveField', { opdId: id, field: field, value: e.target.value, year: currentYear }, err.message);
-            showIndicator(e.target, '📴 Tersimpan lokal', 'saving');
-          } else {
-            showIndicator(e.target, '✗ Gagal', 'error');
-          }
-          console.error('Error saveField:', err);
-        });
-    };
-  });
+  clearTimeout(ind.dismiss);
+  setUiLabel(ind,className==='success'?'check':className==='error'?'alert':'clock',text);
+  ind.className = 'save-indicator ' + className;
+  if (className !== 'saving') ind.dismiss = setTimeout(()=>ind.remove(), 2400);
 }
+
+document.getElementById('tableBody').addEventListener('change', event => {
+  const control = event.target.closest('select[data-id][data-field]');
+  if (!control || control.disabled) return;
+  const {id,field} = control.dataset;
+  const row = rows.find(r=>String(r.id)===id);
+  const assessment = field==='assessmentStatus';
+  if (!row || !['assessmentStatus','status','evidence','rtp'].includes(field)) return;
+  if (assessment && !['admin','irban'].includes(currentUser?.role)) return;
+  const value = control.value, year = currentYear, epoch = authEpoch;
+  const key = JSON.stringify([epoch,year,id,field]);
+  const previous = fieldWrites.get(key);
+  const state = previous?.state || {confirmed: row[field]};
+  const action = assessment ? 'saveAssessmentStatus' : 'saveField';
+  const payload = assessment ? {opdId:id,assessmentStatus:value,year} : {opdId:id,field,value,year};
+  const relevant = () => authEpoch === epoch && currentYear === year && currentUser;
+  row[field] = value;
+  dashboardRevision++;
+  updateKpisLocal();
+  showIndicator(control,'Menyimpan…','saving');
+  const job = (previous?.job || Promise.resolve()).then(async () => {
+    if (authEpoch !== epoch || !currentUser) return;
+    try {
+      await callServerWithRetry(action,payload,assessment?2:3);
+      state.confirmed = value;
+      if (relevant() && fieldWrites.get(key)?.job===job) showIndicator(control,'Tersimpan','success');
+    } catch (error) {
+      if (authEpoch !== epoch) return;
+      const offline = !assessment && (isNetworkError(error) || !navigator.onLine || error.transient);
+      if (offline) {
+        queueOfflineSave(action,payload,error.message);
+        state.confirmed = value;
+      }
+      if (!relevant() || fieldWrites.get(key)?.job!==job) return;
+      row[field] = control.value = state.confirmed;
+      showIndicator(control, offline?'Tersimpan lokal':'Gagal disimpan',offline?'saving':'error');
+      if (!offline) showWarning(error.message || 'Perubahan gagal disimpan.');
+      updateKpisLocal();
+    }
+  }).finally(() => {
+    if (fieldWrites.get(key)?.job===job) fieldWrites.delete(key);
+    resumeDashboardRefresh();
+  });
+  fieldWrites.set(key,{job,state});
+});
 
 // ====== GRAFIK KPI – MODERN GRADIENT LINE CHART ======
 const kpiGlowPlugin = {
@@ -2088,12 +2321,14 @@ async function initializeAppData(){
     setProgress(65,'Memuat data sesuai hak akses…');await loadData({throwOnError:true});
     if(initializeEpoch!==authEpoch)return;
     appInitializedAfterAuth=true;
+    if (offlineSaveQueue.length) scheduleOfflineFlush(100);
+    retryIndexedDbUploads();
     clearTimeout(timeoutId);setProgress(100,'Selesai memuat data.');
     setTimeout(()=>{loadingOverlay.classList.add('hidden');},250);
   }catch(e){
     clearTimeout(timeoutId);if(initializeEpoch!==authEpoch)return;appInitializedAfterAuth=false;console.error('Inisialisasi gagal:',e);
     loadingError.style.display='block';loadingError.textContent='Terjadi kesalahan: '+e.message;loadingStatus.textContent='Gagal memuat data';
-    document.getElementById('saveStatus').textContent='⚠️ '+e.message;
+    document.getElementById('saveStatus').textContent=' '+e.message;
     loadingOverlay.classList.add('hidden');
     document.getElementById('opdAccessOverlay').style.display='flex';
     throw e;
@@ -2166,7 +2401,7 @@ document.getElementById('accountResetPasswordForm')?.addEventListener('submit',a
 accountRoleField?.addEventListener('change',updateAccountRoleFields);
 document.getElementById('accountUserForm')?.addEventListener('submit',async event=>{event.preventDefault();if(currentUser?.role!=='admin'){setAccountStatus('Akses hanya untuk Super Admin.','error');return;}const username=document.getElementById('accountUsername').value.trim();const displayName=document.getElementById('accountDisplayName').value.trim();const role=String(accountRoleField?.value||'opd');const password=document.getElementById('accountPassword').value;const opdName=document.getElementById('accountOpdName').value;
   if(password.length<16){setAccountStatus('Password minimal 16 karakter.','error');return;}if(role==='opd'&&!opdName){setAccountStatus('Pilih OPD untuk akun Operator.','error');return;}const button=document.getElementById('accountCreateBtn');button.disabled=true;button.textContent='Menyimpan…';setAccountStatus('Membuat akun…');
-  try{const r=await callServer('createAuthUser',{username,displayName,role,password,opdName,year:String(currentYear)});setAccountStatus(r.message||'Akun berhasil dibuat.','success');document.getElementById('accountUsername').value='';document.getElementById('accountDisplayName').value='';document.getElementById('accountPassword').value='';document.getElementById('accountOpdName').value='';await loadAuthUsers();}catch(err){setAccountStatus(err.message||'Gagal membuat akun.','error');}finally{button.disabled=false;button.textContent='＋ Buat Akun';}
+  try{const r=await callServer('createAuthUser',{username,displayName,role,password,opdName,year:String(currentYear)});setAccountStatus(r.message||'Akun berhasil dibuat.','success');document.getElementById('accountUsername').value='';document.getElementById('accountDisplayName').value='';document.getElementById('accountPassword').value='';document.getElementById('accountOpdName').value='';await loadAuthUsers();}catch(err){setAccountStatus(err.message||'Gagal membuat akun.','error');}finally{button.disabled=false;setUiLabel(button,'plus','Buat Akun');}
 });
 updateAccountRoleFields();
 
@@ -2208,12 +2443,12 @@ document.getElementById('confirmOk').addEventListener('click', async function() 
   const btnOk = this;
 
   btnOk.disabled = true;
-  btnOk.textContent = '⏳ Menghapus...';
+  setUiLabel(btnOk,'clock','Menghapus...');
 
   try {
     const valid = await verifyDelete(password);
     if (!valid) {
-      errorDiv.textContent = '❌ Password hapus salah!';
+      setUiLabel(errorDiv,'close','Password hapus salah!');
       errorDiv.style.display = 'block';
       errorDiv.style.background = '#fee2e2';
       errorDiv.style.color = '#dc2626';
@@ -2222,7 +2457,7 @@ document.getElementById('confirmOk').addEventListener('click', async function() 
 
     const result = await callServer('deleteOpd', { opdId: deleteTargetId, year: currentYear });
     if (result.status === 'error') {
-      errorDiv.textContent = '❌ ' + result.message;
+      errorDiv.textContent = ' ' + result.message;
       errorDiv.style.display = 'block';
       errorDiv.style.background = '#fee2e2';
       errorDiv.style.color = '#dc2626';
@@ -2232,7 +2467,7 @@ document.getElementById('confirmOk').addEventListener('click', async function() 
     await loadData();
     closeConfirmModal();
   } catch (err) {
-    errorDiv.textContent = '❌ Terjadi kesalahan: ' + err.message;
+    errorDiv.textContent = 'Terjadi kesalahan: ' + err.message;
     errorDiv.style.display = 'block';
     errorDiv.style.background = '#fee2e2';
     errorDiv.style.color = '#dc2626';
@@ -2265,13 +2500,14 @@ let modalAutosaveTimer = null;
 let modalAutosaveRunning = false;
 async function fetchAuthoritativeRow(opdId){
   try{
-    const data=await callServer('getData',{year:currentYear});
-    if(!Array.isArray(data)) return null;
+    const year=currentYear,epoch=authEpoch;
+    const data=await callServer('getData',{year,format:'dashboard-v2',changedOpds:JSON.stringify([String(opdId)])});
+    if(epoch!==authEpoch||year!==currentYear||!Array.isArray(data)) return null;
     const fresh=data.find(r=>String(r.id)===String(opdId));
     if(!fresh) return null;
     const idx=rows.findIndex(r=>String(r.id)===String(opdId));
-    if(idx>=0) rows[idx]=fresh;
-    return fresh;
+    if(idx>=0)return Object.assign(rows[idx],normalizeDashboardRow(fresh));
+    return normalizeDashboardRow(fresh);
   }catch(err){
     console.warn('Gagal memuat data OPD terbaru:',err);
     return null;
@@ -2283,11 +2519,11 @@ async function fetchAuthoritativeRow(opdId){
 // 25 sub-unsur dibagi menjadi 5 unsur SPIP agar pengguna tidak perlu melihat
 // seluruh parameter/evidence dalam satu halaman. Struktur data lama tetap dipakai.
 const SPIP_UNSUR_INFO = {
-  '1': { code:'1', icon:'🧭', title:'Lingkungan Pengendalian', subtitle:'Membangun lingkungan pengendalian yang sehat dan berintegritas' },
-  '2': { code:'2', icon:'⚠️', title:'Penilaian Risiko', subtitle:'Mengidentifikasi dan menganalisis risiko pencapaian tujuan' },
-  '3': { code:'3', icon:'🛠️', title:'Kegiatan Pengendalian', subtitle:'Menjalankan pengendalian atas proses dan transaksi penting' },
-  '4': { code:'4', icon:'💬', title:'Informasi dan Komunikasi', subtitle:'Menjamin informasi relevan dan komunikasi yang efektif' },
-  '5': { code:'5', icon:'🔎', title:'Pemantauan', subtitle:'Memantau efektivitas pengendalian secara berkelanjutan' }
+  '1': { code:'1', icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-compass"/></svg>', title:'Lingkungan Pengendalian', subtitle:'Membangun lingkungan pengendalian yang sehat dan berintegritas' },
+  '2': { code:'2', icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-alert"/></svg>', title:'Penilaian Risiko', subtitle:'Mengidentifikasi dan menganalisis risiko pencapaian tujuan' },
+  '3': { code:'3', icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-tools"/></svg>', title:'Kegiatan Pengendalian', subtitle:'Menjalankan pengendalian atas proses dan transaksi penting' },
+  '4': { code:'4', icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-message"/></svg>', title:'Informasi dan Komunikasi', subtitle:'Menjamin informasi relevan dan komunikasi yang efektif' },
+  '5': { code:'5', icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-search"/></svg>', title:'Pemantauan', subtitle:'Memantau efektivitas pengendalian secara berkelanjutan' }
 };
 
 function parseEvidenceFilesForNavigation(rawFiles) {
@@ -2395,7 +2631,7 @@ async function openEditModal(id) {
         const levelInfo = (param.levels && param.levels[lv - 1]) ? param.levels[lv - 1] : { grade: '?', desc: 'Tidak ada kriteria', evidence: 'Tidak ada evidence', note: 'Tidak ada catatan' };
         evidHtml += `<div class="evid-row" data-sub="${subCode}" data-param="${param.id}" data-level="${lv}">
   <label>Level ${lv} (${levelInfo.grade})</label>
-  <div class="guide-box"><strong>📖 Kriteria:</strong><p>${levelInfo.desc}</p><strong>📎 Evidence yang Disarankan:</strong><p>${levelInfo.evidence}</p><strong>📝 Tahapan Grade:</strong><p>${levelInfo.note}</p></div>
+  <div class="guide-box"><strong><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg> Kriteria:</strong><p>${levelInfo.desc}</p><strong><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clip"/></svg> Evidence yang Disarankan:</strong><p>${levelInfo.evidence}</p><strong><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-note"/></svg> Tahapan Grade:</strong><p>${levelInfo.note}</p></div>
   <textarea data-sub="${subCode}" data-param="${param.id}" data-field="evid${lv}" placeholder="Uraian evidence...">${evid}</textarea>
   <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
     ${evidencePeriodControl()}<input type="file" multiple data-sub="${subCode}" data-param="${param.id}" data-level="${lv}" accept=".pdf,.doc,.docx,.jpg,.png,.mp4,.webm,.mov,.avi,.mkv,.xlsx,.pptx">
@@ -2425,7 +2661,7 @@ async function openEditModal(id) {
   navHeader.innerHTML = `
     <div class="evidence-nav-title-row">
       <div>
-        <div class="evidence-nav-kicker">📁 EVIDENCE STRUKTUR & PROSES</div>
+        <div class="evidence-nav-kicker"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-folder"/></svg> EVIDENCE STRUKTUR & PROSES</div>
         <h4 class="evidence-nav-title">Pilih Unsur yang ingin dikerjakan</h4>
         <p class="evidence-nav-description">Tampilan dipisah bertahap agar tidak penuh: pilih 1 Unsur → pilih Sub-Unsur → kelola parameter, uraian, upload, dan verifikasi evidence.</p>
       </div>
@@ -2675,14 +2911,14 @@ async function openEditModal(id) {
       try {
         validateSelectedUploadFiles(fileList, 'file');
       } catch (err) {
-        showWarning('❌ ' + err.message);
+        showWarning(' ' + err.message);
         fileInput.value = '';
         return;
       }
 
       const progressContainer = document.querySelector(`.evid-upload-progress[data-sub="${subCode}"][data-param="${paramId}"][data-level="${level}"]`);
       if (!progressContainer) {
-        showWarning('❌ Area progress upload tidak ditemukan. Silakan buka ulang detail subunsur.');
+        showWarning('Area progress upload tidak ditemukan. Silakan buka ulang detail subunsur.');
         fileInput.value = '';
         return;
       }
@@ -2765,7 +3001,7 @@ async function openEditModal(id) {
              if(existingPending) Object.assign(existingPending,pendingItem); else list.push(pendingItem);
             renderFileList(targetRow,subCode,paramId,level);
             fill.style.width='100%'; text.textContent='Menunggu koneksi · dicoba ulang otomatis';
-            showWarning('⚠️ File tetap diamankan di perangkat. Upload R2 akan dicoba ulang otomatis; Google Drive diproses otomatis setelah R2 terkonfirmasi.');
+            showWarning('File tetap diamankan di perangkat. Upload R2 akan dicoba ulang otomatis; Google Drive diproses otomatis setelah R2 terkonfirmasi.');
           }
         }
 
@@ -2850,7 +3086,7 @@ function ensureEvidenceFileArray(container, subCode, paramId, level){
 async function replaceStructureEvidenceFile(row, subCode, paramId, level, uploadId, file, ui) {
   if (!row || !uploadId || !file) return;
   if (file.size > MAX_FILE_UPLOAD_BYTES) throw new Error('File terlalu besar! Maks 10 MB per file.');
-  if (ui?.button) { ui.button.disabled = true; ui.button.textContent = '⏳ Mengganti...'; }
+  if (ui?.button) { ui.button.disabled = true; setUiLabel(ui.button,'clock','Mengganti...'); }
   try {
     const d = await callServerWithRetry('replaceEvidenceFile', {
       __binaryFile: file,
@@ -2871,9 +3107,9 @@ async function replaceStructureEvidenceFile(row, subCode, paramId, level, upload
     row.structureVerificationSummary = summary;
     updateStructureVerificationTableSummary(row);
     render();
-    showWarning('✅ File sudah diganti di R2 dan Google Drive. File lama tidak dibuat sebagai file tambahan. Menunggu verifikasi Inspektorat.');
+    showWarning('File sudah diganti di R2 dan Google Drive. File lama tidak dibuat sebagai file tambahan. Menunggu verifikasi Inspektorat.');
   } finally {
-    if (ui?.button) { ui.button.disabled = false; ui.button.textContent = '↻ Ganti File'; }
+    if (ui?.button) { ui.button.disabled = false; setUiLabel(ui.button,'refresh','Ganti File'); }
   }
 }
 
@@ -2889,7 +3125,7 @@ function attachStructureReplacementInput(div, row, subCode, paramId, level, uplo
     try {
       await replaceStructureEvidenceFile(row, subCode, paramId, level, uploadId, file, {button});
     } catch (err) {
-      showWarning('❌ Ganti file gagal: ' + (err.message || err));
+      showWarning('Ganti file gagal: ' + (err.message || err));
     }
   });
 }
@@ -2940,16 +3176,16 @@ function renderFileList(row, subCode, paramId, level) {
     const ext = fileName.split('.').pop().toLowerCase();
     const fileType = String(fileObj?.fileType || 'application/octet-stream');
     const previewAction = isObject && fileObj.uploadId
-      ? `<button type="button" class="file-action evidence-preview-btn" data-opd-id="${escapeHtml(row.id)}" data-upload-id="${escapeHtml(fileObj.uploadId)}" data-file-name="${escapeHtml(fileName)}" data-file-type="${escapeHtml(fileType)}">👁 Pratinjau</button>`
+      ? `<button type="button" class="file-action evidence-preview-btn" data-opd-id="${escapeHtml(row.id)}" data-upload-id="${escapeHtml(fileObj.uploadId)}" data-file-name="${escapeHtml(fileName)}" data-file-type="${escapeHtml(fileType)}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-eye"/></svg> Pratinjau</button>`
       : '';
     const fileTitle = isObject && fileObj.uploadId
-      ? `<button type="button" class="file-name-preview" data-opd-id="${escapeHtml(row.id)}" data-upload-id="${escapeHtml(fileObj.uploadId)}" data-file-name="${escapeHtml(fileName)}" data-file-type="${escapeHtml(fileType)}">📎 ${escapeHtml(fileName)}</button>`
-      : `<a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="file-link" title="Berkas lama tanpa ID upload; cara pembukaan ditentukan penyedia berkas">📎 Berkas lama: ${escapeHtml(fileName)}</a>`;
+      ? `<button type="button" class="file-name-preview" data-opd-id="${escapeHtml(row.id)}" data-upload-id="${escapeHtml(fileObj.uploadId)}" data-file-name="${escapeHtml(fileName)}" data-file-type="${escapeHtml(fileType)}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clip"/></svg> ${escapeHtml(fileName)}</button>`
+      : `<a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="file-link" title="Berkas lama tanpa ID upload; cara pembukaan ditentukan penyedia berkas"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clip"/></svg> Berkas lama: ${escapeHtml(fileName)}</a>`;
 
     const div = document.createElement('div');
     div.className = 'evidence-file-card';
     const status = isObject ? (fileObj.syncStatus || (fileObj.gdriveId ? 'done' : 'pending')) : 'pending';
-    const statusLabel = status === 'done' ? '✅ R2 + Google Drive' : (status === 'retrying' ? '🔄 Google Drive diproses otomatis (tanpa klik ulang)' : '⏳ R2 diterima; Google Drive sedang diproses otomatis');
+    const statusLabel = status === 'done' ? '<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> R2 + Google Drive' : (status === 'retrying' ? '<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Google Drive diproses otomatis (tanpa klik ulang)' : '<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clock"/></svg> R2 diterima; Google Drive sedang diproses otomatis');
     const retryButton = isObject ? driveRetryButton(fileObj,{type:'evidence',opdId:row.id,subunsur:subCode,paramId,level}) : '';
 
     const verification = normalizeVerification(fileObj?.verification);
@@ -2957,23 +3193,23 @@ function renderFileList(row, subCode, paramId, level) {
     const canVerify = isObject && !!fileObj.uploadId;
     const canReplace = canVerify && verification.status === 'dikembalikan';
     const replacementNotice = fileObj?.replacementStatus === 'menunggu_verifikasi'
-      ? `<div class="file-replacement-notice">✅ File sudah diganti${fileObj.replacedAt ? ' pada ' + escapeHtml(formatVerificationDate(fileObj.replacedAt)) : ''}. File lama tidak diduplikasi. Menunggu verifikasi Inspektorat.</div>`
+      ? `<div class="file-replacement-notice"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> File sudah diganti${fileObj.replacedAt ? ' pada ' + escapeHtml(formatVerificationDate(fileObj.replacedAt)) : ''}. File lama tidak diduplikasi. Menunggu verifikasi Inspektorat.</div>`
       : '';
-    const replaceHtml = canReplace ? `<button type="button" class="file-action replace-evidence-btn">↻ Ganti File</button><input type="file" class="replace-evidence-input" hidden accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.mp4,.webm,.mov,.avi,.mkv,.xlsx,.xls,.ppt,.pptx">` : '';
+    const replaceHtml = canReplace ? `<button type="button" class="file-action replace-evidence-btn"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Ganti File</button><input type="file" class="replace-evidence-input" hidden accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.mp4,.webm,.mov,.avi,.mkv,.xlsx,.xls,.ppt,.pptx">` : '';
     const canLegacyVerify = ['admin','auditor','ppupd','irban'].includes(String(currentUser?.role||''));
-    const workflowButton = canVerify ? `<button type="button" class="file-action evidence-workflow-btn" data-opd-id="${escapeHtml(row.id)}" data-upload-id="${escapeHtml(fileObj.uploadId)}" data-file-name="${escapeHtml(fileName)}">🛡️ Alur Verifikasi</button>` : '';
+    const workflowButton = canVerify ? `<button type="button" class="file-action evidence-workflow-btn" data-opd-id="${escapeHtml(row.id)}" data-upload-id="${escapeHtml(fileObj.uploadId)}" data-file-name="${escapeHtml(fileName)}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Alur Verifikasi</button>` : '';
     const verifyHtml = (canVerify && canLegacyVerify) ? `
       <div class="file-verification-panel${verifiedClass}">
-        <div class="file-verification-head"><strong>🛡️ Verifikasi Inspektorat</strong><span class="verification-score-badge">${getVerificationScore(fileObj)}%</span></div>
+        <div class="file-verification-head"><strong><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Verifikasi Inspektorat</strong><span class="verification-score-badge">${getVerificationScore(fileObj)}%</span></div>
         ${replacementNotice}
         <div class="verification-form-grid">
           <label>Nama Pemeriksa<input type="text" maxlength="100" class="verify-examiner" value="${escapeHtml(verification.examinerName)}" placeholder="Ketik nama pemeriksa"></label>
           <label>Hasil Verifikasi<select class="verify-status">${verificationStatusOptions(verification.status)}</select></label>
         </div>
         <label class="verify-note-label">Catatan Pemeriksa<textarea maxlength="1000" class="verify-note" placeholder="Catatan, alasan pengembalian, atau koreksi yang perlu ditindaklanjuti...">${escapeHtml(verification.note)}</textarea></label>
-        <div class="verification-save-row"><span class="verification-updated">${verification.verifiedAt ? 'Diverifikasi: ' + escapeHtml(formatVerificationDate(verification.verifiedAt)) : 'Belum diverifikasi'}</span><button type="button" class="verification-save-btn" data-verify-evidence="1">💾 Simpan Verifikasi</button>${replaceHtml}</div>
+        <div class="verification-save-row"><span class="verification-updated">${verification.verifiedAt ? 'Diverifikasi: ' + escapeHtml(formatVerificationDate(verification.verifiedAt)) : 'Belum diverifikasi'}</span><button type="button" class="verification-save-btn" data-verify-evidence="1"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg> Simpan Verifikasi</button>${replaceHtml}</div>
       </div>` : (canVerify ? `<div class="file-verification-legacy">Alur audit: Asesor PM OPD memeriksa → Auditor / PPUPD mengirim → BPKP memverifikasi akhir.${replacementNotice}${replaceHtml}</div>` : `
-      <div class="file-verification-legacy">⚠️ File lama belum memiliki identitas upload. Upload ulang file ini untuk mengaktifkan verifikasi per file.</div>`);
+      <div class="file-verification-legacy"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-alert"/></svg> File lama belum memiliki identitas upload. Upload ulang file ini untuk mengaktifkan verifikasi per file.</div>`);
 
     div.innerHTML = `
       <div class="evidence-file-main">
@@ -2982,7 +3218,7 @@ function renderFileList(row, subCode, paramId, level) {
         ${workflowButton}
         <span class="evidence-storage-status">${statusLabel}</span>
         ${retryButton}
-        <button type="button" class="file-action delete" onclick="removeUploadedFile('${row.id}', '${subCode}', '${paramId}', ${level}, '${String(fileUrl).replace(/'/g, "\\'")}', ${index})">🗑️ Hapus</button>
+        <button type="button" class="file-action delete" onclick="removeUploadedFile('${row.id}', '${subCode}', '${paramId}', ${level}, '${String(fileUrl).replace(/'/g, "\\'")}', ${index})"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg> Hapus</button>
       </div>
       ${verifyHtml}
     `;
@@ -2996,7 +3232,7 @@ function renderFileList(row, subCode, paramId, level) {
       saveBtn.addEventListener('click', async () => {
         const statusEl = div.querySelector('.verification-updated');
         try {
-          statusEl.textContent = '⏳ Menyimpan verifikasi...';
+          setUiLabel(statusEl,'clock','Menyimpan verifikasi...');
           await saveEvidenceVerification(row, subCode, paramId, level, fileObj.uploadId, {
             name: div.querySelector('.verify-examiner'),
             note: div.querySelector('.verify-note'),
@@ -3004,7 +3240,7 @@ function renderFileList(row, subCode, paramId, level) {
             button: saveBtn
           });
         } catch (err) {
-          statusEl.textContent = '❌ ' + (err.message || err);
+          statusEl.textContent = ' ' + (err.message || err);
           statusEl.style.color = '#b91c1c';
         }
       });
@@ -3019,10 +3255,7 @@ function renderFileList(row, subCode, paramId, level) {
 function driveRetryButton(file,options={}){
   if(!file?.uploadId || (file.syncStatus==='done'&&file.gdriveId) || file.syncStatus==='deleted' || file.localPending)return '';
   const attr=(k,v)=>` data-${k}="${escapeHtml(String(v??''))}"`;
-  return `<button type="button" class="drive-manual-retry-btn"${attr('retry-upload',file.uploadId)}${attr('retry-type',options.type||'evidence')}${attr('retry-opd',options.opdId||'')}${attr('retry-sub',options.subunsur||'')}${attr('retry-param',options.paramId||'')}${attr('retry-level',options.level||'')}${attr('retry-report',options.reportType||'')}${attr('retry-followup',options.followupId||'')}>↻ Retry Google Drive</button>`;
-}
-async function retryUploadedFile(opdId,subCode,paramId,level,uploadId){
-  return callServerWithRetry('retryDriveBackup',{opdId,subunsur:subCode,paramId,level,uploadId,year:currentYear,type:'evidence'},1);
+  return `<button type="button" class="drive-manual-retry-btn"${attr('retry-upload',file.uploadId)}${attr('retry-type',options.type||'evidence')}${attr('retry-opd',options.opdId||'')}${attr('retry-sub',options.subunsur||'')}${attr('retry-param',options.paramId||'')}${attr('retry-level',options.level||'')}${attr('retry-report',options.reportType||'')}${attr('retry-followup',options.followupId||'')}><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Retry Google Drive</button>`;
 }
 const driveRetryInFlight=new Set();
 document.addEventListener('click',async event=>{
@@ -3030,26 +3263,25 @@ document.addEventListener('click',async event=>{
   event.preventDefault();
   const uploadId=button.dataset.retryUpload||'';if(!uploadId||driveRetryInFlight.has(uploadId))return;
   driveRetryInFlight.add(uploadId);button.disabled=true;
-  const original=button.textContent;button.textContent='↻ Mengirim Retry…';
+  const original=button.textContent;setUiLabel(button,'refresh','Mengirim Retry…');
   try{
     const payload={type:button.dataset.retryType||'evidence',uploadId,year:currentYear,
       opdId:button.dataset.retryOpd||undefined,subunsur:button.dataset.retrySub||undefined,
       paramId:button.dataset.retryParam||undefined,level:button.dataset.retryLevel||undefined,
       reportType:button.dataset.retryReport||undefined,followupId:button.dataset.retryFollowup||undefined};
     const result=await callServerWithRetry('retryDriveBackup',payload,1);
-    button.textContent=result?.syncStatus==='done'?'✓ Sudah tersinkron':(result?.busy?'⏳ Sedang diproses':'✓ Retry diprioritaskan');
+    button.textContent=result?.syncStatus==='done'?'Sudah tersinkron':(result?.busy?'Sedang diproses':'Retry diprioritaskan');
     button.title=result?.message||'R2 tetap aman; Google Drive akan diproses oleh worker.';
     // The worker reports completion over realtime. Keep a visible user-friendly
     // state without polling or bulk-refreshing all OPD data from every browser.
-  }catch(err){button.textContent='⚠ Retry gagal — coba lagi';button.title=String(err?.message||err);button.disabled=false;}
-  finally{driveRetryInFlight.delete(uploadId);if(button.disabled&&button.textContent.startsWith('✓ Retry')){setTimeout(()=>{if(button.isConnected){button.disabled=false;button.textContent=original;}},12000);}else if(button.textContent.startsWith('⏳'))setTimeout(()=>{if(button.isConnected){button.disabled=false;button.textContent=original;}},12000);}
+  }catch(err){setUiLabel(button,'alert','Retry gagal — coba lagi');button.title=String(err?.message||err);button.disabled=false;}
+  finally{driveRetryInFlight.delete(uploadId);if(button.disabled&&button.textContent.trim().startsWith('Retry diprioritaskan')){setTimeout(()=>{if(button.isConnected){button.disabled=false;setUiLabel(button,'refresh',original);}},12000);}else if(button.textContent.trim().startsWith('Sedang diproses'))setTimeout(()=>{if(button.isConnected){button.disabled=false;setUiLabel(button,'refresh',original);}},12000);}
 });
 
 async function autoRetryPendingDriveBackups(){
   // Deliberately disabled: D1 outbox + Queue consumer + cron dispatcher own Drive retries.
   return;
 }
-let autoRetryPendingDriveBackupsRunning=false;
 function removeUploadedFile(opdId, subCode, paramId, level, fileUrl, fileIndex) {
   const row = rows.find(r => String(r.id) === String(opdId));
   if (!row) return;
@@ -3108,14 +3340,14 @@ document.getElementById('fileDeleteOk').addEventListener('click', async function
   };
 
   btnOk.disabled = true;
-  btnOk.textContent = '⏳ Menghapus...';
+  setUiLabel(btnOk,'clock','Menghapus...');
 
   const { opdId, subCode, paramId, level, fileUrl, fileName, gdriveId, uploadId, r2Key, fileIndex } = fileToDelete;
   const row = rows.find(r => String(r.id) === String(opdId));
 
   if (!row) {
     resetDeleteUi();
-    showWarning('❌ OPD/file tidak ditemukan pada data yang sedang tampil.');
+    showWarning('OPD/file tidak ditemukan pada data yang sedang tampil.');
     return;
   }
 
@@ -3146,12 +3378,12 @@ document.getElementById('fileDeleteOk').addEventListener('click', async function
 
     if (result.r2DeleteWarning || result.driveDeleteWarning) {
       showWarning(
-        '✅ File dihapus dari daftar evidence.' +
+        'File dihapus dari daftar evidence.' +
         (result.driveDeleteWarning ? ' Peringatan Google Drive: ' + result.driveDeleteWarning : '') +
         (result.r2DeleteWarning ? ' Peringatan R2: ' + result.r2DeleteWarning : '')
       );
     } else {
-      showWarning('✅ File berhasil dihapus.');
+      showWarning('File berhasil dihapus.');
     }
   } catch (err) {
     // Backend versi sebelumnya dapat mengembalikan 409 setelah metadata terhapus.
@@ -3160,14 +3392,14 @@ document.getElementById('fileDeleteOk').addEventListener('click', async function
       try { await loadData(); } catch {}
       resetDeleteUi();
       showWarning(
-        '✅ File sudah dihapus dari daftar evidence, tetapi salinan Google Drive belum terhapus. ' +
+        'File sudah dihapus dari daftar evidence, tetapi salinan Google Drive belum terhapus. ' +
         (err.data?.message || 'Periksa koneksi/akses Google Drive lalu hapus salinan tersebut.')
       );
       return;
     }
 
     resetDeleteUi();
-    showWarning('❌ Gagal hapus: ' + (err.message || err));
+    showWarning('Gagal hapus: ' + (err.message || err));
   }
 });
 
@@ -3202,7 +3434,7 @@ function scheduleModalServerAutosave() {
     if(!changes.length) return;
     modalAutosaveRunning=true;
     const st=document.getElementById('modalSaveStatus');
-    if(st){st.style.display='block';st.style.color='#1e40af';st.textContent='💾 Autosave: menyimpan perubahan...';}
+    if(st){st.style.display='block';st.style.color='#1e40af';setUiLabel(st,'save','Autosave: menyimpan perubahan...');}
     const saveParams={opdId:row.id,year:currentYear,changes};
     try{
       const saved=await callServerWithRetry('saveSubunsur',saveParams,3);
@@ -3215,14 +3447,14 @@ function scheduleModalServerAutosave() {
       if(fresh){ row=fresh; }
       editingSubunsurSnapshot=JSON.parse(JSON.stringify(row.subunsurs||{}));
       clearModalDraft();
-      if(st){st.style.color='#16a34a';st.textContent='✅ Autosave tersimpan di server';}
+      if(st){st.style.color='#16a34a';setUiLabel(st,'check','Autosave tersimpan di server');}
       render();
       updateKpisLocal();
     }catch(err){
       if(isNetworkError(err)||!navigator.onLine||err.transient){
         queueOfflineSave('saveSubunsur',saveParams,err.message||'Koneksi bermasalah');
-        if(st){st.style.color='#b45309';st.textContent='📴 Offline: perubahan tersimpan di perangkat dan akan dikirim otomatis.';}
-      }else if(st){st.style.color='#dc2626';st.textContent='⚠️ Autosave gagal: '+(err.message||err);}
+        if(st){st.style.color='#b45309';setUiLabel(st,'offline','Offline: perubahan tersimpan di perangkat dan akan dikirim otomatis.');}
+      }else if(st){st.style.color='#dc2626';st.textContent='Autosave gagal: '+(err.message||err);}
     }finally{
       modalAutosaveRunning=false;
     }
@@ -3242,7 +3474,7 @@ document.getElementById('modalSave').addEventListener('click', async function() 
   const saveBtn = this;
   saveBtn.disabled = true;
   const originalSaveText = saveBtn.textContent;
-  saveBtn.textContent = '⏳ Menyimpan...';
+  setUiLabel(saveBtn,'clock','Menyimpan...');
   writeModalDraftNow();
   const row = rows.find(r => r.id === editingRowId);
   if (!row) return;
@@ -3281,7 +3513,7 @@ document.getElementById('modalSave').addEventListener('click', async function() 
 
   if (!changes.length) {
     modalStatus.style.color = '#16a34a';
-    modalStatus.textContent = '✅ Tidak ada perubahan baru.';
+    setUiLabel(modalStatus,'check','Tidak ada perubahan baru.');
     clearModalDraft();
     setTimeout(() => { closeEditModal(); render(); }, 500);
     saveBtn.disabled = false;
@@ -3289,7 +3521,7 @@ document.getElementById('modalSave').addEventListener('click', async function() 
     return;
   }
 
-  modalStatus.textContent = '⏳ Menyimpan perubahan...';
+  setUiLabel(modalStatus,'clock','Menyimpan perubahan...');
   const saveParams = {opdId:row.id, year:currentYear, changes};
   try {
     const saved=await callServerWithRetry('saveSubunsur', saveParams);
@@ -3299,7 +3531,7 @@ document.getElementById('modalSave').addEventListener('click', async function() 
     const fresh=await fetchAuthoritativeRow(row.id);
     if(fresh) rows[rows.findIndex(r=>r.id===row.id)] = fresh;
     modalStatus.style.color = '#16a34a';
-    modalStatus.textContent = '✅ Perubahan berhasil disimpan!';
+    setUiLabel(modalStatus,'check','Perubahan berhasil disimpan!');
     clearModalDraft();
     if(fresh) editingSubunsurSnapshot=JSON.parse(JSON.stringify(fresh.subunsurs||{}));
     updateKpisLocal();
@@ -3309,10 +3541,10 @@ document.getElementById('modalSave').addEventListener('click', async function() 
     if (isNetworkError(err) || !navigator.onLine || err.transient) {
       queueOfflineSave('saveSubunsur', saveParams, err.message);
       modalStatus.style.color = '#b45309';
-      modalStatus.textContent = '📴 Koneksi bermasalah. Perubahan tersimpan di perangkat dan akan dikirim otomatis.';
+      setUiLabel(modalStatus,'offline','Koneksi bermasalah. Perubahan tersimpan di perangkat dan akan dikirim otomatis.');
     } else {
       modalStatus.style.color = '#dc2626';
-      modalStatus.textContent = '❌ Gagal menyimpan! ' + (err.message || err);
+      modalStatus.textContent = 'Gagal menyimpan! ' + (err.message || err);
     }
   }
   saveBtn.disabled = false;
@@ -3338,7 +3570,7 @@ document.getElementById('addOpdOk').addEventListener('click', async function() {
   isAddingOpd = true;
   const btnOk = document.getElementById('addOpdOk');
   btnOk.disabled = true;
-  btnOk.textContent = '⏳ Menambahkan...';
+  setUiLabel(btnOk,'clock','Menambahkan...');
   try {
     const newOpd = { id:'r'+Math.random().toString(36).slice(2,9), opd:opdName, sa:0, nilaiStrukturProses:0, nilaiMaturitas:0, nilaiKapabilitasApip:0, evidence:'Belum', qaApip:'Belum', mri:0, iepk:0, rtp:'Belum', status:'Belum', strukturProsesStatus:'Belum', subunsurs:{}, kkData:{}, kkRtpData:{}, rtpEvidence:[], pmSpipReports:[], pmSpipFolder:'Laporan Hasil PM SPIP', rrRtpReports:[], rrRtpFolder:'Laporan Pemantauan RR_RTP' };
     Object.keys(SUBUNSUR_DATA).forEach(subCode => {
@@ -3393,10 +3625,10 @@ document.getElementById('addYearOk').addEventListener('click', async function() 
   isAddingYear = true;
   const btnOk = document.getElementById('addYearOk');
   btnOk.disabled = true;
-  btnOk.textContent = '⏳ Menambahkan...';
+  setUiLabel(btnOk,'clock','Menambahkan...');
   const newYear = document.getElementById('newYearBadge').textContent;
   const status = document.getElementById('saveStatus');
-  status.textContent = '⏳ Menambahkan tahun...';
+  setUiLabel(status,'clock','Menambahkan tahun...');
   try {
     const result = await callServer('addYear', { year: newYear });
     if (result.status === 'success') {
@@ -3405,13 +3637,13 @@ document.getElementById('addYearOk').addEventListener('click', async function() 
       document.getElementById('yearSelect').value = newYear;
       await loadData();
     } else {
-      showWarning('❌ ' + result.message);
+      showWarning(' ' + result.message);
     }
-    status.textContent = '✅ ' + result.message;
+    status.textContent = ' ' + result.message;
     setTimeout(() => { status.textContent = ''; }, 2000);
   } catch (err) {
-    status.textContent = '⚠️ ' + err.message;
-    showWarning('❌ Gagal menambahkan tahun: ' + err.message);
+    status.textContent = ' ' + err.message;
+    showWarning('Gagal menambahkan tahun: ' + err.message);
   }
   document.getElementById('addYearModal').classList.remove('active');
   isAddingYear = false;
@@ -3450,14 +3682,14 @@ document.getElementById('deleteYearOk').addEventListener('click', async function
   isDeletingYear = true;
   const btnOk = this;
   btnOk.disabled = true;
-  btnOk.textContent = '⏳ Menghapus...';
+  setUiLabel(btnOk,'clock','Menghapus...');
   const year = document.getElementById('yearSelect').value;
   const password = document.getElementById('deleteYearPassword').value.trim();
   const errorDiv = document.getElementById('deleteYearError');
   try {
     const valid = await verifyDelete(password);
     if (!valid) {
-      errorDiv.textContent = '❌ Password hapus salah!';
+      setUiLabel(errorDiv,'close','Password hapus salah!');
       errorDiv.style.display = 'block';
       errorDiv.style.background = '#fee2e2';
       errorDiv.style.color = '#dc2626';
@@ -3465,7 +3697,7 @@ document.getElementById('deleteYearOk').addEventListener('click', async function
     }
     const result = await callServer('deleteYear', { year });
     if (result.status === 'error') {
-      errorDiv.textContent = '❌ ' + result.message;
+      errorDiv.textContent = ' ' + result.message;
       errorDiv.style.display = 'block';
       errorDiv.style.background = '#fee2e2';
       errorDiv.style.color = '#dc2626';
@@ -3476,9 +3708,9 @@ document.getElementById('deleteYearOk').addEventListener('click', async function
     document.getElementById('yearSelect').value = currentYear;
     await loadData();
     document.getElementById('deleteYearModal').classList.remove('active');
-    showWarning('✅ Tahun berhasil dihapus.');
+    showWarning('Tahun berhasil dihapus.');
   } catch (err) {
-    errorDiv.textContent = '❌ ' + err.message;
+    errorDiv.textContent = ' ' + err.message;
     errorDiv.style.display = 'block';
     errorDiv.style.background = '#fee2e2';
     errorDiv.style.color = '#dc2626';
@@ -3531,18 +3763,18 @@ document.getElementById('confirmBackupOk').addEventListener('click', async funct
   isCreatingBackup = true;
   const btnOk = this;
   btnOk.disabled = true;
-  btnOk.textContent = '⏳ Membuat...';
+  setUiLabel(btnOk,'clock','Membuat...');
   
   const year = currentYear;
   const status = document.getElementById('saveStatus');
-  status.textContent = '⏳ Membuat backup...';
+  setUiLabel(status,'clock','Membuat backup...');
   try {
     const result = await callServer('createBackup', { year });
-    status.textContent = '✅ ' + result.message;
+    status.textContent = ' ' + result.message;
     setTimeout(() => { status.textContent = ''; }, 2000);
     loadBackupList();
   } catch (err) {
-    status.textContent = '⚠️ ' + err.message;
+    status.textContent = ' ' + err.message;
   } finally {
     isCreatingBackup = false;
     btnOk.disabled = false;
@@ -3579,8 +3811,8 @@ document.getElementById('confirmBackupOk').addEventListener('click', async funct
               <small>${backup.size || 0} KB · ${backup.count || 0} OPD</small>
             </span>
             <div class="backup-actions">
-              <button class="restore-btn" onclick="restoreBackup('${safeFileName}', '${year}')">🔄 Pulihkan</button>
-              <button class="delete-btn" onclick="openConfirmDeleteBackup('${safeFileName}', '${year}')">🗑️</button>
+              <button class="restore-btn" onclick="restoreBackup('${safeFileName}', '${year}')"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Pulihkan</button>
+              <button class="delete-btn" onclick="openConfirmDeleteBackup('${safeFileName}', '${year}')"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg></button>
             </div>
           `;
           container.appendChild(div);
@@ -3609,23 +3841,23 @@ document.getElementById('confirmRestoreOk').addEventListener('click', async func
   isRestoringBackup = true;
   const btnOk = this;
   btnOk.disabled = true;
-  btnOk.textContent = '⏳ Memulihkan...';
+  setUiLabel(btnOk,'clock','Memulihkan...');
   const { fileName, year } = backupToRestore;
   document.getElementById('confirmRestoreModal').classList.remove('active');
   const status = document.getElementById('saveStatus');
-  status.textContent = '⏳ Memulihkan backup...';
+  setUiLabel(status,'clock','Memulihkan backup...');
   try {
     const result = await callServer('restoreBackup', { fileName, year });
     if (result.status === 'success') {
       await loadData();
-      status.textContent = '✅ Data berhasil dipulihkan!';
+      setUiLabel(status,'check','Data berhasil dipulihkan!');
     } else {
-      status.textContent = '⚠️ ' + result.message;
+      status.textContent = ' ' + result.message;
     }
     setTimeout(() => { status.textContent = ''; }, 2000);
     loadBackupList();
   } catch (err) {
-    status.textContent = '⚠️ ' + err.message;
+    status.textContent = ' ' + err.message;
   } finally {
     isRestoringBackup = false;
     btnOk.disabled = false;
@@ -3649,17 +3881,17 @@ document.getElementById('confirmDeleteBackupOk').addEventListener('click', async
     const { fileName, year } = backupToDelete;
     const btnOk = this;
     btnOk.disabled = true;
-    btnOk.textContent = '⏳ Menghapus...';
+    setUiLabel(btnOk,'clock','Menghapus...');
     document.getElementById('confirmDeleteBackupModal').classList.remove('active');
     const status = document.getElementById('saveStatus');
-    status.textContent = '⏳ Menghapus backup...';
+    setUiLabel(status,'clock','Menghapus backup...');
     try {
       const result = await callServer('deleteBackup', { fileName, year });
-      status.textContent = '✅ ' + result.message;
+      status.textContent = ' ' + result.message;
       setTimeout(() => { status.textContent = ''; }, 2000);
       loadBackupList();
     } catch (err) {
-      status.textContent = '⚠️ ' + err.message;
+      status.textContent = ' ' + err.message;
     } finally {
       btnOk.disabled = false;
       btnOk.textContent = 'Ya, Hapus';
@@ -3731,7 +3963,7 @@ document.getElementById('warningOk').addEventListener('click', function() {
 });
 
 function showWarning(message) {
-  document.getElementById('warningMessage').textContent = message;
+  setUiLabel(document.getElementById('warningMessage'),/berhasil|sudah|tersimpan/i.test(message)?'check':'alert',message);
   document.getElementById('warningModal').classList.add('active');
 }
 
@@ -3910,14 +4142,16 @@ async function ensureWorkbookEvidenceMasterLoaded(forceRefresh=true){
   return workbookEvidenceMaster;
 }
 async function loadWorkbookEvidenceFiles(row){
+  const epoch=authEpoch,year=currentYear;
   const res=await callServerWithRetry('getWorkbookEvidenceFiles',{opdId:row.id,year:currentYear},2);
+  if(epoch!==authEpoch||year!==currentYear||String(row.id)!==String(workbookEvidenceRow?.id))return [];
   workbookEvidenceFiles=Array.isArray(res?.files)?res.files:[];
   return workbookEvidenceFiles;
 }
 // Keep the evidence list in sync while the durable Drive queue completes.
 // Transient Drive failures are retried only by the durable server queue.
 const wbDriveAutoRefreshTimers=new Map();
-function wbScheduleDriveAutoRefresh(row, attempts=0){
+function wbScheduleDriveAutoRefresh(row, attempts=0,delay=10000){
   if(!row||attempts>=60)return; // up to 10 minutes, every 10 seconds
   const key=String(row.id);
   if(wbDriveAutoRefreshTimers.has(key))return;
@@ -3925,8 +4159,11 @@ function wbScheduleDriveAutoRefresh(row, attempts=0){
     wbDriveAutoRefreshTimers.delete(key);
     // Do not overwrite another OPD's evidence after this modal was closed/switches.
     if(String(workbookEvidenceRow?.id||'')!==key || !document.getElementById('editModal')?.classList.contains('active')) return;
+    if(document.hidden||isEditingFormField()) { wbScheduleDriveAutoRefresh(row,attempts); return; }
     try{
       await loadWorkbookEvidenceFiles(row);
+      if(!isEditModalOpen()||String(workbookEvidenceRow?.id)!==key)return;
+      if(isEditingFormField()){wbScheduleDriveAutoRefresh(row,attempts);return;}
       wbRender();
       const currentRow=rows.find(r=>String(r.id)===key);
       if(currentRow)refreshWorkbookEvidenceCountsOnRow(currentRow);
@@ -3935,7 +4172,7 @@ function wbScheduleDriveAutoRefresh(row, attempts=0){
     }catch(err){
       if(attempts<59)wbScheduleDriveAutoRefresh(row,attempts+1);
     }
-  },10000);
+  },delay+Math.random()*1500);
   wbDriveAutoRefreshTimers.set(key,timer);
 }
 function refreshWorkbookEvidenceCountsOnRow(row){
@@ -3995,20 +4232,20 @@ function wbEvidenceFileHtml(file){
   const syncErrorHtml=file?.syncStatus!=='done'&&syncError?`<div class="wb-drive-error" role="status"><b>Alasan Google Drive:</b> ${escapeHtml(syncError)}</div>`:'';
   const uploadId=escapeHtml(file.uploadId||'');
   const opdId=escapeHtml(workbookEvidenceRow?.id||'');
-  const previewButton=file?.uploadId?`<button type="button" class="wb-action-preview evidence-preview-btn" data-opd-id="${opdId}" data-upload-id="${uploadId}" data-file-name="${name}" data-file-type="${escapeHtml(file.fileType||'application/octet-stream')}">👁 Pratinjau</button>`:'';
-  const workflowButton=file?.uploadId?`<button type="button" class="evidence-workflow-btn wb-action-preview" data-opd-id="${opdId}" data-upload-id="${uploadId}" data-file-name="${name}">🛡️ Alur Verifikasi</button>`:'';
+  const previewButton=file?.uploadId?`<button type="button" class="wb-action-preview evidence-preview-btn" data-opd-id="${opdId}" data-upload-id="${uploadId}" data-file-name="${name}" data-file-type="${escapeHtml(file.fileType||'application/octet-stream')}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-eye"/></svg> Pratinjau</button>`:'';
+  const workflowButton=file?.uploadId?`<button type="button" class="evidence-workflow-btn wb-action-preview" data-opd-id="${opdId}" data-upload-id="${uploadId}" data-file-name="${name}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Alur Verifikasi</button>`:'';
   const retryButton=driveRetryButton(file,{type:'workbook_evidence',opdId:workbookEvidenceRow?.id});
   const role=String(currentUser?.role||'');
   const canDirectVerify=['admin','auditor','ppupd','irban'].includes(role);
   // OPD operators may delete their own scoped evidence and replace it only
   // after Inspektorat returns it. Server-side role and OPD-scope checks remain authoritative.
   const canManageEvidence=['admin','auditor','ppupd','opd'].includes(role);
-  const replaceControl=status==='dikembalikan'&&canManageEvidence?`<button type="button" class="wb-action-replace" data-wb-action="replace" data-upload-id="${uploadId}">↻ Ganti File</button><input type="file" hidden data-wb-replace-input="1" data-upload-id="${uploadId}" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.webp">`:'';
-  const verificationPanel=canDirectVerify?`<details class="wb-verification"><summary>🛡️ Penjaminan / Verifikasi Inspektorat</summary><div class="wb-verification-grid">
+  const replaceControl=status==='dikembalikan'&&canManageEvidence?`<button type="button" class="wb-action-replace" data-wb-action="replace" data-upload-id="${uploadId}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Ganti File</button><input type="file" hidden data-wb-replace-input="1" data-upload-id="${uploadId}" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.webp">`:'';
+  const verificationPanel=canDirectVerify?`<details class="wb-verification"><summary><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Penjaminan / Verifikasi Inspektorat</summary><div class="wb-verification-grid">
       <label>Hasil Verifikasi<select class="wb-verify-status is-${statusClass}" data-wb-ver-status="${uploadId}">${verificationStatusOptions(status)}</select></label>
       <label>Nama Pemeriksa<input type="text" maxlength="100" data-wb-ver-examiner="${uploadId}" value="${escapeHtml(file.verificationExaminer||'')}" placeholder="Ketik nama pemeriksa"></label>
       <label class="wb-verification-note-label">Catatan Pemeriksa<textarea maxlength="2000" data-wb-ver-note="${uploadId}" placeholder="Catatan, alasan pengembalian, atau koreksi yang perlu ditindaklanjuti">${escapeHtml(file.verificationNote||'')}</textarea></label>
-      <button type="button" class="wb-action-save" data-wb-action="verify" data-upload-id="${uploadId}">💾 Simpan Verifikasi</button>
+      <button type="button" class="wb-action-save" data-wb-action="verify" data-upload-id="${uploadId}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg> Simpan Verifikasi</button>
     </div></details>`:`<div class="wb-verification-readonly">${workflowButton}<span>${escapeHtml(verificationStatusLabel(status))}</span></div>`;
   return `<div class="wb-evidence-file is-${statusClass}" data-wb-file-id="${uploadId}">
     <div class="wb-evidence-file-main">
@@ -4017,7 +4254,7 @@ function wbEvidenceFileHtml(file){
     </div>
     <div class="wb-verification-meter" role="progressbar" aria-label="Skor verifikasi dokumen" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${score}"><span data-wb-score-fill style="width:${score}%"></span></div>
     ${syncErrorHtml}${evidencePeriodLabel(file)}
-    <div class="wb-evidence-file-actions">${previewButton}${canDirectVerify?workflowButton:''}${replaceControl}${retryButton}${canManageEvidence?`<button type="button" class="wb-action-delete" data-wb-action="delete" data-upload-id="${uploadId}" aria-label="Hapus file evidence" title="Hapus file evidence">🗑 Hapus File</button>`:''}</div>
+    <div class="wb-evidence-file-actions">${previewButton}${canDirectVerify?workflowButton:''}${replaceControl}${retryButton}${canManageEvidence?`<button type="button" class="wb-action-delete" data-wb-action="delete" data-upload-id="${uploadId}" aria-label="Hapus file evidence" title="Hapus file evidence"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg> Hapus File</button>`:''}</div>
     ${verificationPanel}
   </div>`;
 }
@@ -4103,7 +4340,7 @@ async function openWorkbookEvidenceModal(id){
 }
 async function wbUploadSelected(input){
   if(!workbookEvidenceRow||!input||input.dataset.uploading==='1')return;
-  const uploadRow=workbookEvidenceRow;const uploadYear=currentYear;const validThroughYear=input.closest('.wb-upload-row')?.querySelector('[data-valid-through]')?.value||String(uploadYear);
+  const uploadOwner=authEpoch;const uploadRow=workbookEvidenceRow;const uploadYear=currentYear;const validThroughYear=input.closest('.wb-upload-row')?.querySelector('[data-valid-through]')?.value||String(uploadYear);
   const files=Array.from(input.files||[]); if(!files.length)return;
   const progressKey=`${input.dataset.evidenceKey}-${input.dataset.grade}`;
   let success=0,failed=0,pending=0,completed=0;const failedFiles=[],pendingIssues=[];
@@ -4112,6 +4349,7 @@ async function wbUploadSelected(input){
     input.dataset.uploading='1';input.disabled=true;
     wbUpdateUploadProgress(progressKey,{total:files.length,completed:0,success:0,failed:0,pending:0,message:`Menyiapkan ${files.length} file · batas 10 MB per file`,finished:false,error:false});
     for(let i=0;i<files.length;i++){
+      if(uploadOwner!==authEpoch||!currentUser)throw new Error('Sesi berubah. Pilih kembali file yang belum terkirim dari akun pengunggah.');
       const file=files[i];
       wbUpdateUploadProgress(progressKey,{total:files.length,completed,success,failed,pending,message:`Mengunggah ${i+1}/${files.length}: ${file.name}`,finished:false,error:false});
       const uploadId=crypto.randomUUID();
@@ -4171,10 +4409,10 @@ async function wbReplaceEvidenceSelected(input){
     const result=await callServerWithRetry('replaceWorkbookEvidenceFile',{__binaryFile:file,opdId:workbookEvidenceRow.id,year:currentYear,uploadId,fileName:file.name,fileType:file.type||'application/octet-stream'},3);
     const row=rows.find(r=>String(r.id)===String(workbookEvidenceRow.id));if(row&&result?.structureProcessBreakdown?.source==='verified_evidence_only'){row.structureProcessBreakdown=result.structureProcessBreakdown;row.nilaiStrukturProses=Number(result.nilaiStrukturProses)||0;row.sa=row.nilaiStrukturProses;row.strukturProsesStatus=result.strukturProsesStatus||row.strukturProsesStatus;}
     await loadWorkbookEvidenceFiles(workbookEvidenceRow);wbRender();if(row)refreshWorkbookEvidenceCountsOnRow(row);
-    showWarning(result?.status==='success'?'✅ File berhasil diganti pada tautan yang sama. Salinan R2/Google Drive diperbarui tanpa menambah record baru; status verifikasi direset agar Inspektorat memeriksa file pengganti.':'File pengganti sudah diproses. Periksa status sinkronisasi.');
+    showWarning(result?.status==='success'?'File berhasil diganti pada tautan yang sama. Salinan R2/Google Drive diperbarui tanpa menambah record baru; status verifikasi direset agar Inspektorat memeriksa file pengganti.':'File pengganti sudah diproses. Periksa status sinkronisasi.');
   }catch(err){
-    showWarning(`❌ File belum berhasil diganti: ${err.message||err}`);
-  }finally{delete input.dataset.replacing;if(button){button.disabled=false;button.textContent='↻ Ganti File';}}
+    showWarning(`File belum berhasil diganti: ${err.message||err}`);
+  }finally{delete input.dataset.replacing;if(button){button.disabled=false;setUiLabel(button,'refresh','Ganti File');}}
 }
 
 async function wbVerify(uploadId){
@@ -4243,13 +4481,13 @@ setInterval(async function() {
   const realtimeHealthy = typeof WebSocket !== 'undefined' &&
     realtimeSocket && realtimeSocket.readyState === WebSocket.OPEN;
   if (!currentUser || !appInitializedAfterAuth || document.hidden || realtimeHealthy) return;
-  if (!isSaving && !pendingSave && !kkPmDirty && !isEditModalOpen()) {
+  if (!dashboardBusy() && !realtimeBusy) {
     const activeElement = document.activeElement;
     if (activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName)) return;
-    try { await loadData(); }
+    try { await loadData({background:true,throwOnError:true}); }
     catch (error) { console.warn('Polling pemulihan dashboard tertunda:', error?.message || error); }
   }
-}, 45000);
+}, 45000 + Math.floor(Math.random()*5000));
 
 // ============================================================
 // GOOGLE SPREADSHEET KERTAS KERJA — 1 FILE PER OPD
@@ -4279,10 +4517,10 @@ function renderSheetLinks(row){
     const url=wb.workbookUrl || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(wb.workbookSpreadsheetId)}/edit`;
     list.innerHTML=`<div class="sheet-link-card" style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;border:1px solid #dbe2ea;border-radius:12px;background:#fff;">
       <div class="sheet-link-name">
-        <div style="font-size:15px;font-weight:800;color:#0f172a;">📊 ${sheetLinksEsc(wb.workbookName||'Kertas Kerja SPIP')}</div>
+        <div style="font-size:15px;font-weight:800;color:#0f172a;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chart"/></svg> ${sheetLinksEsc(wb.workbookName||'Kertas Kerja SPIP')}</div>
         <div style="font-size:12px;color:#64748b;margin-top:5px;">${sheetLinksEsc(row.opd||'OPD')} · ${sheetLinksEsc(currentYear)} · seluruh sheet KK berada di dalam satu file</div>
       </div>
-      <a class="sheet-link-open" style="white-space:nowrap;" href="${sheetLinksEsc(url)}" target="_blank" rel="noopener noreferrer">Buka Spreadsheet ↗</a>
+      <a class="sheet-link-open" style="white-space:nowrap;" href="${sheetLinksEsc(url)}" target="_blank" rel="noopener noreferrer">Buka Spreadsheet <svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg></a>
     </div>`;
   }else{
     list.innerHTML=`<div class="sheet-link-card" style="padding:16px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc;color:#64748b;">
@@ -4308,7 +4546,7 @@ function openSpreadsheetModal(id){
   const modal=document.getElementById('sheetLinksModal');
   modal.dataset.mode='spip';
   sheetLinksEditingRowId=id;
-  modal.querySelector('.sheet-links-header h3').innerHTML='📊 SPREADSHEET KERTAS KERJA - <span id="sheetLinksOpdName"></span>';
+  modal.querySelector('.sheet-links-header h3').innerHTML='<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chart"/></svg> SPREADSHEET KERTAS KERJA - <span id="sheetLinksOpdName"></span>';
   modal.querySelector('.sheet-links-body').innerHTML=`
     <div class="sheet-links-info">
       Satu OPD memiliki <b>satu Google Spreadsheet Kertas Kerja</b> untuk setiap tahun.
@@ -4320,7 +4558,7 @@ function openSpreadsheetModal(id){
     <div style="margin-top:10px;font-size:11px;color:#64748b;line-height:1.45;">
       Template workbook dikendalikan oleh backend. Setiap OPD dibuat sebagai salinan <b>satu file</b> Google Spreadsheet, bukan satu file per sheet.
     </div>`;
-  modal.querySelector('.sheet-links-footer').innerHTML='<button id="sheetLinksRefresh">↻ Muat Link</button><button class="primary" id="sheetLinksCreate">＋ Buat/Sinkronkan Spreadsheet OPD</button><button id="sheetLinksCancel">Tutup</button>';
+  modal.querySelector('.sheet-links-footer').innerHTML='<button id="sheetLinksRefresh"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Link</button><button class="primary" id="sheetLinksCreate"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"/></svg> Buat/Sinkronkan Spreadsheet OPD</button><button id="sheetLinksCancel">Tutup</button>';
   document.getElementById('sheetLinksOpdName').textContent=row.opd||'Tanpa Nama';
   modal.classList.add('active');
   sheetLinksSetStatus('Memuat link spreadsheet...');
@@ -4361,8 +4599,8 @@ function closeSpreadsheetModal(){
 
 
 // ===== KK RTP =====
-async function openKkRtp(id){const row=rows.find(r=>r.id===id);if(!row)return;const modal=document.getElementById('sheetLinksModal');modal.dataset.mode='rtp';document.querySelector('#sheetLinksModal .sheet-links-header h3').innerHTML=`📋 SPREADSHEET KERTAS KERJA RTP - <span id="sheetLinksOpdName">${sheetLinksEsc(row.opd||'Tanpa Nama')}</span>`;document.querySelector('#sheetLinksModal .sheet-links-body').innerHTML='<div class="sheet-links-info">Satu OPD memiliki satu Google Spreadsheet <b>Kertas Kerja RTP</b> per tahun. Workbook dibuat dari template RTP dan ditempatkan pada folder OPD/tahun yang sama.</div><div class="sheet-links-status" id="sheetLinksStatus"></div><div id="sheetLinksList"></div>';document.querySelector('#sheetLinksModal .sheet-links-footer').innerHTML='<button id="sheetLinksRefresh">↻ Muat Link</button><button class="primary" id="sheetLinksCreate">＋ Buat/Sinkronkan KK RTP</button><button id="sheetLinksCancel">Tutup</button>';sheetLinksEditingRowId=id;modal.classList.add('active');sheetLinksSetStatus('Memuat KK RTP...');try{const d=await callServer('getRtpKkSheets',{opdId:id,year:currentYear});row.kkRtpData=d.kkRtpData||{};renderRtpSheetLinks(row);if(!row.kkRtpData.workbookSpreadsheetId)sheetLinksSetStatus('KK RTP belum dibuat. Klik Buat/Sinkronkan, kemudian pilih Ya.');else sheetLinksSetStatus('KK RTP siap dibuka.','success');}catch(err){sheetLinksSetStatus('Gagal memuat KK RTP: '+err.message,'error');}}
-function renderRtpSheetLinks(row){const l=document.getElementById('sheetLinksList');if(!l)return;const w=row.kkRtpData;if(w&&w.workbookSpreadsheetId){const u=w.workbookUrl||`https://docs.google.com/spreadsheets/d/${encodeURIComponent(w.workbookSpreadsheetId)}/edit`;l.innerHTML=`<div class="sheet-link-card"><div class="sheet-link-name"><div style="font-size:15px;font-weight:800;color:#0f172a;">📋 ${sheetLinksEsc(w.workbookName||'Kertas Kerja RTP')}</div><div style="font-size:12px;color:#64748b;margin-top:5px;">${sheetLinksEsc(row.opd||'OPD')} · ${sheetLinksEsc(currentYear)} · workbook RTP</div></div><a class="sheet-link-open" href="${sheetLinksEsc(u)}" target="_blank" rel="noopener noreferrer">Buka Spreadsheet ↗</a></div>`;}else l.innerHTML=`<div class="sheet-link-card">KK RTP belum dibuat pada tahun ${sheetLinksEsc(currentYear)}.</div>`;}
+async function openKkRtp(id){const row=rows.find(r=>r.id===id);if(!row)return;const modal=document.getElementById('sheetLinksModal');modal.dataset.mode='rtp';document.querySelector('#sheetLinksModal .sheet-links-header h3').innerHTML=`<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clipboard"/></svg> SPREADSHEET KERTAS KERJA RTP - <span id="sheetLinksOpdName">${sheetLinksEsc(row.opd||'Tanpa Nama')}</span>`;document.querySelector('#sheetLinksModal .sheet-links-body').innerHTML='<div class="sheet-links-info">Satu OPD memiliki satu Google Spreadsheet <b>Kertas Kerja RTP</b> per tahun. Workbook dibuat dari template RTP dan ditempatkan pada folder OPD/tahun yang sama.</div><div class="sheet-links-status" id="sheetLinksStatus"></div><div id="sheetLinksList"></div>';document.querySelector('#sheetLinksModal .sheet-links-footer').innerHTML='<button id="sheetLinksRefresh"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Link</button><button class="primary" id="sheetLinksCreate"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"/></svg> Buat/Sinkronkan KK RTP</button><button id="sheetLinksCancel">Tutup</button>';sheetLinksEditingRowId=id;modal.classList.add('active');sheetLinksSetStatus('Memuat KK RTP...');try{const d=await callServer('getRtpKkSheets',{opdId:id,year:currentYear});row.kkRtpData=d.kkRtpData||{};renderRtpSheetLinks(row);if(!row.kkRtpData.workbookSpreadsheetId)sheetLinksSetStatus('KK RTP belum dibuat. Klik Buat/Sinkronkan, kemudian pilih Ya.');else sheetLinksSetStatus('KK RTP siap dibuka.','success');}catch(err){sheetLinksSetStatus('Gagal memuat KK RTP: '+err.message,'error');}}
+function renderRtpSheetLinks(row){const l=document.getElementById('sheetLinksList');if(!l)return;const w=row.kkRtpData;if(w&&w.workbookSpreadsheetId){const u=w.workbookUrl||`https://docs.google.com/spreadsheets/d/${encodeURIComponent(w.workbookSpreadsheetId)}/edit`;l.innerHTML=`<div class="sheet-link-card"><div class="sheet-link-name"><div style="font-size:15px;font-weight:800;color:#0f172a;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clipboard"/></svg> ${sheetLinksEsc(w.workbookName||'Kertas Kerja RTP')}</div><div style="font-size:12px;color:#64748b;margin-top:5px;">${sheetLinksEsc(row.opd||'OPD')} · ${sheetLinksEsc(currentYear)} · workbook RTP</div></div><a class="sheet-link-open" href="${sheetLinksEsc(u)}" target="_blank" rel="noopener noreferrer">Buka Spreadsheet <svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg></a></div>`;}else l.innerHTML=`<div class="sheet-link-card">KK RTP belum dibuat pada tahun ${sheetLinksEsc(currentYear)}.</div>`;}
 async function createRtpSheetLinksForCurrentRow(){
   const row=rows.find(r=>r.id===sheetLinksEditingRowId);
   if(!row||kkSpreadsheetCreateBusy)return;
@@ -4391,15 +4629,15 @@ let reportUploadEditingRowId=null;
 let reportUploadEditingType='pm_spip';
 
 const REPORT_CONFIG={
-  pm_spip:{title:'LAPORAN HASIL PM SPIP',folder:'Laporan Hasil PM SPIP',button:'📄 Upload Laporan PM SPIP',icon:'📘',desc:'File akan otomatis disimpan ke Google Drive berdasarkan Tahun → Nama OPD → Laporan Hasil PM SPIP.'},
-  sk_satgas:{title:'SK SATGAS SPIP',folder:'SK SATGAS SPIP',button:'Upload SK Satgas SPIP',icon:'📄',desc:'Satu file per OPD/tahun. Folder: Nama OPD → SK SATGAS SPIP-Nama OPD. Hapus file lama untuk mengganti.'},
-  rr_rtp:{title:'LAPORAN PEMANTAUAN RR_RTP',folder:'Laporan Pemantauan RR_RTP',button:'📄 Upload Laporan RR_RTP',icon:'📙',desc:'File akan otomatis disimpan ke Google Drive berdasarkan Tahun → Nama OPD → Laporan Pemantauan RR_RTP.'}
+  pm_spip:{title:'LAPORAN HASIL PM SPIP',folder:'Laporan Hasil PM SPIP',button:'Upload Laporan PM SPIP',icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg>',desc:'File akan otomatis disimpan ke Google Drive berdasarkan Tahun → Nama OPD → Laporan Hasil PM SPIP.'},
+  sk_satgas:{title:'SK SATGAS SPIP',folder:'SK SATGAS SPIP',button:'Upload SK Satgas SPIP',icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-file"/></svg>',desc:'Satu file per OPD/tahun. Folder: Nama OPD → SK SATGAS SPIP-Nama OPD. Hapus file lama untuk mengganti.'},
+  rr_rtp:{title:'LAPORAN PEMANTAUAN RR_RTP',folder:'Laporan Pemantauan RR_RTP',button:'Upload Laporan RR_RTP',icon:'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg>',desc:'File akan otomatis disimpan ke Google Drive berdasarkan Tahun → Nama OPD → Laporan Pemantauan RR_RTP.'}
 };
 function reportListForRow(row,type){if(type==='sk_satgas')return row.skSatgasReports||[];return type==='pm_spip'?(Array.isArray(row.pmSpipReports)?row.pmSpipReports:[]):(Array.isArray(row.rrRtpReports)?row.rrRtpReports:[]);}
 function setReportListForRow(row,type,list){if(type==='sk_satgas'){row.skSatgasReports=list;return;}if(type==='pm_spip')row.pmSpipReports=list;else row.rrRtpReports=list;}
 function reportSetStatus(msg,type=''){const e=document.getElementById('reportUploadStatus');if(!e)return;e.textContent=msg||'';e.className='sheet-links-status'+(type?' '+type:'');e.style.display=msg?'block':'none';}
-function renderReportUploadList(row,type){const e=document.getElementById('reportUploadList');if(!e)return;const a=reportListForRow(row,type);const cfg=REPORT_CONFIG[type];if(!a.length){e.innerHTML=`<div class="sheet-link-card">Belum ada file pada folder <b>${sheetLinksEsc(cfg.folder)}</b>.</div>`;return;}e.innerHTML='<div class="rtp-file-list">'+a.map((f,i)=>{const done=!!f.gdriveId&&f.syncStatus==='done';const status=done?'✅ Google Drive + R2':(f.syncStatus==='retrying'?'🔄 Mengirim otomatis ke Google Drive':'⏳ Google Drive menunggu pengiriman otomatis');const retry=driveRetryButton(f,{type:'report',opdId:row.id,reportType:type});const open=f.uploadId&&f.url?f.url:(f.gdriveId?`https://drive.google.com/file/d/${encodeURIComponent(f.gdriveId)}/view`:(f.url||'#'));const workflow=f.uploadId?`<button class="evidence-workflow-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Laporan')}">🛡️ Alur Verifikasi</button>`:'';const preview=f.uploadId?`<button type="button" class="evidence-preview-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Laporan')}" data-file-type="${sheetLinksEsc(f.fileType||'application/octet-stream')}">👁 Pratinjau</button>`:'';const canDelete=type==='sk_satgas'||!['irban','bpkp'].includes(String(currentUser?.role||''));return `<div class="rtp-file-item"><div><div class="rtp-file-name">${cfg.icon} ${sheetLinksEsc(f.fileName||'Laporan')}</div><div class="rtp-file-meta">${status}${f.uploadedAt?' · '+sheetLinksEsc(f.uploadedAt):''}</div></div><div class="rtp-file-actions">${preview}${workflow}${retry}${canDelete?`<button class="report-delete-btn" data-index="${i}">Hapus</button>`:''}</div></div>`;}).join('')+'</div>';}
-async function openReportUploadModal(id,type){const row=rows.find(r=>r.id===id);if(!row)return;reportUploadEditingRowId=id;reportUploadEditingType=type;document.getElementById('reportUploadInput').multiple=type!=='sk_satgas';const cfg=REPORT_CONFIG[type],modal=document.getElementById('reportUploadModal');if(!modal)return;const canUpload=type==='sk_satgas'||['admin','auditor','opd'].includes(String(currentUser?.role||''));const chooser=document.getElementById('reportUploadChoose');if(chooser)chooser.style.display=canUpload?'inline-flex':'none';document.getElementById('reportUploadTitle').innerHTML=`${cfg.icon} ${cfg.title} - <span id="reportUploadOpdName">${sheetLinksEsc(row.opd||'Tanpa Nama')}</span>`;document.getElementById('reportUploadDescription').textContent=cfg.desc;document.getElementById('reportUploadChoose').textContent=cfg.button;modal.classList.add('active');reportSetStatus(`Memuat folder ${cfg.folder}...`);try{const d=await callServer('getReportFiles',{opdId:id,year:currentYear,reportType:type});const list=Array.isArray(d.reports)?d.reports:[];setReportListForRow(row,type,list);row[type==='pm_spip'?'pmSpipFolder':'rrRtpFolder']=d.folderName||cfg.folder;row[type==='pm_spip'?'pmSpipFolderId':'rrRtpFolderId']=d.folderId||null;const driveLink=document.getElementById('reportUploadDriveLink');if(driveLink){driveLink.href=d.folderUrl||'#';driveLink.style.display=d.folderUrl?'inline-flex':'none';}renderReportUploadList(row,type);reportSetStatus(d.folderUrl?`✅ Folder Google Drive terhubung: ${cfg.folder}.`:`Folder ${cfg.folder} siap dibuat saat upload.`,d.folderUrl?'success':'');}catch(err){reportSetStatus('Gagal memuat: '+err.message,'error');}}
+function renderReportUploadList(row,type){const e=document.getElementById('reportUploadList');if(!e)return;const a=reportListForRow(row,type);const cfg=REPORT_CONFIG[type];if(!a.length){e.innerHTML=`<div class="sheet-link-card">Belum ada file pada folder <b>${sheetLinksEsc(cfg.folder)}</b>.</div>`;return;}e.innerHTML='<div class="rtp-file-list">'+a.map((f,i)=>{const done=!!f.gdriveId&&f.syncStatus==='done';const status=done?'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> Google Drive + R2':(f.syncStatus==='retrying'?'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Mengirim otomatis ke Google Drive':'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clock"/></svg> Google Drive menunggu pengiriman otomatis');const retry=driveRetryButton(f,{type:'report',opdId:row.id,reportType:type});const open=f.uploadId&&f.url?f.url:(f.gdriveId?`https://drive.google.com/file/d/${encodeURIComponent(f.gdriveId)}/view`:(f.url||'#'));const workflow=f.uploadId?`<button class="evidence-workflow-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Laporan')}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Alur Verifikasi</button>`:'';const preview=f.uploadId?`<button type="button" class="evidence-preview-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Laporan')}" data-file-type="${sheetLinksEsc(f.fileType||'application/octet-stream')}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-eye"/></svg> Pratinjau</button>`:'';const canDelete=type==='sk_satgas'||!['irban','bpkp'].includes(String(currentUser?.role||''));return `<div class="rtp-file-item"><div><div class="rtp-file-name">${cfg.icon} ${sheetLinksEsc(f.fileName||'Laporan')}</div><div class="rtp-file-meta">${status}${f.uploadedAt?' · '+sheetLinksEsc(f.uploadedAt):''}</div></div><div class="rtp-file-actions">${preview}${workflow}${retry}${canDelete?`<button class="report-delete-btn" data-index="${i}">Hapus</button>`:''}</div></div>`;}).join('')+'</div>';}
+async function openReportUploadModal(id,type){const row=rows.find(r=>r.id===id);if(!row)return;reportUploadEditingRowId=id;reportUploadEditingType=type;document.getElementById('reportUploadInput').multiple=type!=='sk_satgas';const cfg=REPORT_CONFIG[type],modal=document.getElementById('reportUploadModal');if(!modal)return;const canUpload=type==='sk_satgas'||['admin','auditor','opd'].includes(String(currentUser?.role||''));const chooser=document.getElementById('reportUploadChoose');if(chooser)chooser.style.display=canUpload?'inline-flex':'none';document.getElementById('reportUploadTitle').innerHTML=`${cfg.icon} ${cfg.title} - <span id="reportUploadOpdName">${sheetLinksEsc(row.opd||'Tanpa Nama')}</span>`;document.getElementById('reportUploadDescription').textContent=cfg.desc;setUiLabel(document.getElementById('reportUploadChoose'),'upload',cfg.button);modal.classList.add('active');reportSetStatus(`Memuat folder ${cfg.folder}...`);try{const d=await callServer('getReportFiles',{opdId:id,year:currentYear,reportType:type});const list=Array.isArray(d.reports)?d.reports:[];setReportListForRow(row,type,list);row[type==='pm_spip'?'pmSpipFolder':'rrRtpFolder']=d.folderName||cfg.folder;row[type==='pm_spip'?'pmSpipFolderId':'rrRtpFolderId']=d.folderId||null;const driveLink=document.getElementById('reportUploadDriveLink');if(driveLink){driveLink.href=d.folderUrl||'#';driveLink.style.display=d.folderUrl?'inline-flex':'none';}renderReportUploadList(row,type);reportSetStatus(d.folderUrl?`Folder Google Drive terhubung: ${cfg.folder}.`:`Folder ${cfg.folder} siap dibuat saat upload.`,d.folderUrl?'success':'');}catch(err){reportSetStatus('Gagal memuat: '+err.message,'error');}}
 function closeReportUploadModal(){document.getElementById('reportUploadModal')?.classList.remove('active');reportUploadEditingRowId=null;}
 async function uploadReportFileClient(row,type,file,existingUploadId=null){if(!file)return null;if(file.size>MAX_FILE_UPLOAD_BYTES)throw new Error('File terlalu besar! Maks 10 MB per file.');const uploadId=existingUploadId||crypto.randomUUID();const payload={__binaryFile:file,opdId:row.id,opdName:row.opd||'OPD',reportType:type,year:currentYear,fileName:file.name,fileType:file.type||'application/octet-stream',uploadId};const result=await callServerWithRetry('uploadReportFile',payload,3);return{url:result.url,fileName:result.fileName,gdriveId:result.gdriveId||null,syncStatus:result.syncStatus||'pending',syncError:result.driveError||null,uploadId:result.uploadId||uploadId,r2Key:result.r2Key||null,r2Saved:!!result.r2Saved,folderName:result.folderName||REPORT_CONFIG[type].folder,gdriveFolderId:result.folderId||null};}
 async function retryReportFile(row,type,item){
@@ -4409,7 +4647,7 @@ async function retryReportFile(row,type,item){
 }
 
 document.getElementById('reportUploadChoose')?.addEventListener('click',()=>document.getElementById('reportUploadInput')?.click());
-document.getElementById('reportUploadInput')?.addEventListener('change',async e=>{const row=rows.find(r=>r.id===reportUploadEditingRowId),type=reportUploadEditingType;if(!row||!e.target.files?.length)return;const files=Array.from(e.target.files);try{if(type==='sk_satgas'&&(files.length!==1||reportListForRow(row,type).length))throw new Error('Hanya satu SK Satgas. Hapus file lama sebelum mengganti.');validateSelectedUploadFiles(files,'file laporan');}catch(err){reportSetStatus('❌ '+err.message,'error');e.target.value='';return;}let done=0,failed=0;for(const file of files){const uploadId=crypto.randomUUID();const pendingRecord={type:'report',uploadId,opdId:row.id,opdName:row.opd||'OPD',reportType:type,year:currentYear,file,fileName:file.name,fileType:file.type||'application/octet-stream',createdAt:Date.now()};pendingUploadFiles.set(uploadId,file);if(!await savePendingUploadToIndexedDB(pendingRecord)){pendingUploadFiles.delete(uploadId);failed++;continue;}try{reportSetStatus(`Mengunggah ${done+failed+1}/${files.length}: ${file.name}`);const r=await uploadReportFileClient(row,type,file,uploadId);const list=reportListForRow(row,type);const item={url:r.url||'',fileName:r.fileName||file.name,gdriveId:r.gdriveId||null,syncStatus:r.syncStatus||'pending',syncError:r.syncError||null,r2Key:r.r2Key||null,fileType:file.type||'application/octet-stream',uploadId:r.uploadId||uploadId,folderName:r.folderName||REPORT_CONFIG[type].folder,gdriveFolderId:r.gdriveFolderId||null,uploadedAt:new Date().toISOString()};const existing=list.find(x=>x&&x.uploadId===item.uploadId);if(existing)Object.assign(existing,item);else list.push(item);setReportListForRow(row,type,list);renderReportUploadList(row,type);render();done++;if(r.r2Saved&&r.r2Key){pendingUploadFiles.delete(uploadId);await deletePendingUploadFromIndexedDB(uploadId);}else{pendingUploadFiles.set(uploadId,file);pendingRecord.r2Key=null;pendingRecord.nextRetryAt=Date.now()+5000;await savePendingUploadToIndexedDB(pendingRecord);}}catch(err){failed++;pendingUploadFiles.set(uploadId,file);pendingRecord.lastError=err?.message||String(err);pendingRecord.nextRetryAt=Date.now()+5000;await savePendingUploadToIndexedDB(pendingRecord);const list=reportListForRow(row,type);list.push({url:'',fileName:file.name,gdriveId:null,syncStatus:'retrying',syncError:err.message,r2Key:null,fileType:file.type||'application/octet-stream',uploadId,localPending:true,folderName:REPORT_CONFIG[type].folder,uploadedAt:new Date().toISOString()});setReportListForRow(row,type,list);renderReportUploadList(row,type);}}reportSetStatus(failed?`Selesai: ${done} berhasil, ${failed} gagal.`:`✅ ${done} file diterima R2; Google Drive diproses otomatis tanpa klik ulang.`,failed?'error':'success');e.target.value='';});
+document.getElementById('reportUploadInput')?.addEventListener('change',async e=>{const row=rows.find(r=>r.id===reportUploadEditingRowId),type=reportUploadEditingType;if(!row||!e.target.files?.length)return;const files=Array.from(e.target.files);try{if(type==='sk_satgas'&&(files.length!==1||reportListForRow(row,type).length))throw new Error('Hanya satu SK Satgas. Hapus file lama sebelum mengganti.');validateSelectedUploadFiles(files,'file laporan');}catch(err){reportSetStatus(' '+err.message,'error');e.target.value='';return;}let done=0,failed=0;for(const file of files){const uploadId=crypto.randomUUID();const pendingRecord={type:'report',uploadId,opdId:row.id,opdName:row.opd||'OPD',reportType:type,year:currentYear,file,fileName:file.name,fileType:file.type||'application/octet-stream',createdAt:Date.now()};pendingUploadFiles.set(uploadId,file);if(!await savePendingUploadToIndexedDB(pendingRecord)){pendingUploadFiles.delete(uploadId);failed++;continue;}try{reportSetStatus(`Mengunggah ${done+failed+1}/${files.length}: ${file.name}`);const r=await uploadReportFileClient(row,type,file,uploadId);const list=reportListForRow(row,type);const item={url:r.url||'',fileName:r.fileName||file.name,gdriveId:r.gdriveId||null,syncStatus:r.syncStatus||'pending',syncError:r.syncError||null,r2Key:r.r2Key||null,fileType:file.type||'application/octet-stream',uploadId:r.uploadId||uploadId,folderName:r.folderName||REPORT_CONFIG[type].folder,gdriveFolderId:r.gdriveFolderId||null,uploadedAt:new Date().toISOString()};const existing=list.find(x=>x&&x.uploadId===item.uploadId);if(existing)Object.assign(existing,item);else list.push(item);setReportListForRow(row,type,list);renderReportUploadList(row,type);render();done++;if(r.r2Saved&&r.r2Key){pendingUploadFiles.delete(uploadId);await deletePendingUploadFromIndexedDB(uploadId);}else{pendingUploadFiles.set(uploadId,file);pendingRecord.r2Key=null;pendingRecord.nextRetryAt=Date.now()+5000;await savePendingUploadToIndexedDB(pendingRecord);}}catch(err){failed++;pendingUploadFiles.set(uploadId,file);pendingRecord.lastError=err?.message||String(err);pendingRecord.nextRetryAt=Date.now()+5000;await savePendingUploadToIndexedDB(pendingRecord);const list=reportListForRow(row,type);list.push({url:'',fileName:file.name,gdriveId:null,syncStatus:'retrying',syncError:err.message,r2Key:null,fileType:file.type||'application/octet-stream',uploadId,localPending:true,folderName:REPORT_CONFIG[type].folder,uploadedAt:new Date().toISOString()});setReportListForRow(row,type,list);renderReportUploadList(row,type);}}reportSetStatus(failed?`Selesai: ${done} berhasil, ${failed} gagal.`:`${done} file diterima R2; Google Drive diproses otomatis tanpa klik ulang.`,failed?'error':'success');e.target.value='';});
 document.getElementById('reportUploadList')?.addEventListener('click',async e=>{const db=e.target.closest('.report-delete-btn');if(db){const row=rows.find(r=>r.id===reportUploadEditingRowId);if(!row)return;const list=reportListForRow(row,reportUploadEditingType),f=list[Number(db.dataset.index)];if(!f)return;try{reportSetStatus('Menghapus...');const d=await callServerWithRetry('deleteReportFile',{opdId:row.id,year:currentYear,fileUrl:f.url,uploadId:f.uploadId||null,r2Key:f.r2Key||null,gdriveId:f.gdriveId||null,reportType:reportUploadEditingType},2);if(f.uploadId){pendingUploadFiles.delete(f.uploadId);await deletePendingUploadFromIndexedDB(f.uploadId);}setReportListForRow(row,reportUploadEditingType,Array.isArray(d.reports)?d.reports:[]);renderReportUploadList(row,reportUploadEditingType);render();reportSetStatus('File laporan dihapus.','success');}catch(err){reportSetStatus('Gagal hapus: '+err.message,'error');}}});
 document.getElementById('reportUploadRefresh')?.addEventListener('click',()=>{if(reportUploadEditingRowId)openReportUploadModal(reportUploadEditingRowId,reportUploadEditingType);});
 document.getElementById('reportUploadClose')?.addEventListener('click',closeReportUploadModal);document.getElementById('reportUploadCloseFooter')?.addEventListener('click',closeReportUploadModal);
@@ -4420,7 +4658,7 @@ let rtpEvidenceEditingRowId=null;function rtpEvidenceSetStatus(msg,type=''){cons
 async function replaceRtpEvidenceFile(row, uploadId, file, ui) {
   if (!row || !uploadId || !file) return;
   if (file.size > MAX_FILE_UPLOAD_BYTES) throw new Error('File terlalu besar! Maks 10 MB per file.');
-  if (ui?.button) { ui.button.disabled = true; ui.button.textContent = '⏳ Mengganti...'; }
+  if (ui?.button) { ui.button.disabled = true; setUiLabel(ui.button,'clock','Mengganti...'); }
   try {
     const d = await callServerWithRetry('replaceRtpEvidence', {
       __binaryFile: file,
@@ -4434,9 +4672,9 @@ async function replaceRtpEvidenceFile(row, uploadId, file, ui) {
     renderRtpEvidenceList(row);
     updateRtpVerificationTableSummary(row);
     render();
-    rtpEvidenceSetStatus('✅ File sudah diganti di R2 dan Google Drive. File lama tidak dibuat sebagai file tambahan. Menunggu verifikasi Inspektorat.','success');
+    rtpEvidenceSetStatus('File sudah diganti di R2 dan Google Drive. File lama tidak dibuat sebagai file tambahan. Menunggu verifikasi Inspektorat.','success');
   } finally {
-    if (ui?.button) { ui.button.disabled = false; ui.button.textContent = '↻ Ganti File'; }
+    if (ui?.button) { ui.button.disabled = false; setUiLabel(ui.button,'refresh','Ganti File'); }
   }
 }
 
@@ -4448,32 +4686,32 @@ function renderRtpEvidenceList(row){
   const summaryHtml=`<div class="rtp-verification-summary"><div><strong>Persentase Verifikasi Evidence RTP</strong><b>${summary.percentage.toFixed(0)}%</b></div><div class="rtp-verification-stats">${summary.total} file · Verifikasi selesai ${summary.progress.toFixed(0)}% · Diterima ${summary.accepted} · Catatan ${summary.withNotes} · Dikembalikan ${summary.returned}</div><div class="rtp-verification-legend">Bobot otomatis: Diterima 100% · Diterima dengan Catatan 75% · Dikembalikan 0%</div></div>`;
   if(!a.length){e.innerHTML=summaryHtml+'<div class="sheet-link-card">Belum ada evidence RTP.</div>';updateRtpVerificationTableSummary(row);return;}
   e.innerHTML=summaryHtml+'<div class="rtp-file-list">'+a.map((f,i)=>{
-    const status=f.gdriveId?'✅ Google Drive + R2':(f.syncStatus==='retrying'?'🔄 Mengirim otomatis ke Google Drive':'⏳ Mengirim ke Google Drive');
+    const status=f.gdriveId?'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> Google Drive + R2':(f.syncStatus==='retrying'?'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Mengirim otomatis ke Google Drive':'<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clock"/></svg> Mengirim ke Google Drive');
     const retry=driveRetryButton(f,{type:'rtp',opdId:row.id});
     const v=normalizeVerification(f?.verification);
     const verifyScore=getVerificationScore(f);
     const canReplace=f?.uploadId && v.status==='dikembalikan';
-    const replacementNotice=f?.replacementStatus==='menunggu_verifikasi' ? `<div class="file-replacement-notice">✅ File sudah diganti${f.replacedAt?' pada '+sheetLinksEsc(formatVerificationDate(f.replacedAt)):''}. File lama tidak diduplikasi. Menunggu verifikasi Inspektorat.</div>` : '';
-    const replaceHtml=canReplace ? `<button class="rtp-replace-btn" data-upload-id="${sheetLinksEsc(f.uploadId)}">↻ Ganti File</button><input type="file" class="rtp-replace-input" hidden accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.mp4,.webm,.mov,.avi,.mkv,.xlsx,.xls,.ppt,.pptx">` : '';
+    const replacementNotice=f?.replacementStatus==='menunggu_verifikasi' ? `<div class="file-replacement-notice"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> File sudah diganti${f.replacedAt?' pada '+sheetLinksEsc(formatVerificationDate(f.replacedAt)):''}. File lama tidak diduplikasi. Menunggu verifikasi Inspektorat.</div>` : '';
+    const replaceHtml=canReplace ? `<button class="rtp-replace-btn" data-upload-id="${sheetLinksEsc(f.uploadId)}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Ganti File</button><input type="file" class="rtp-replace-input" hidden accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.mp4,.webm,.mov,.avi,.mkv,.xlsx,.xls,.ppt,.pptx">` : '';
     const canLegacyVerify=['admin','auditor','ppupd','irban'].includes(String(currentUser?.role||''));
-    const workflowButton=f?.uploadId?`<button class="evidence-workflow-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Evidence RTP')}">🛡️ Alur Verifikasi</button>`:'';const previewButton=f?.uploadId?`<button type="button" class="evidence-preview-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Evidence RTP')}" data-file-type="${sheetLinksEsc(f.fileType||'application/octet-stream')}">👁 Pratinjau</button>`:'';
+    const workflowButton=f?.uploadId?`<button class="evidence-workflow-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Evidence RTP')}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Alur Verifikasi</button>`:'';const previewButton=f?.uploadId?`<button type="button" class="evidence-preview-btn" data-opd-id="${sheetLinksEsc(row.id)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Evidence RTP')}" data-file-type="${sheetLinksEsc(f.fileType||'application/octet-stream')}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-eye"/></svg> Pratinjau</button>`:'';
     const verifyHtml=(f?.uploadId&&canLegacyVerify)?`<div class="file-verification-panel rtp-verification-panel is-${v.status||'pending'}">
-      <div class="file-verification-head"><strong>🛡️ Verifikasi Inspektorat</strong><span class="verification-score-badge">${verifyScore}%</span></div>
+      <div class="file-verification-head"><strong><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Verifikasi Inspektorat</strong><span class="verification-score-badge">${verifyScore}%</span></div>
       ${replacementNotice}
       <div class="verification-form-grid">
         <label>Nama Pemeriksa<input type="text" maxlength="100" class="rtp-verify-examiner" value="${sheetLinksEsc(v.examinerName)}" placeholder="Ketik nama pemeriksa"></label>
         <label>Hasil Verifikasi<select class="rtp-verify-status">${verificationStatusOptions(v.status)}</select></label>
       </div>
       <label class="verify-note-label">Catatan Pemeriksa<textarea maxlength="1000" class="rtp-verify-note" placeholder="Catatan, alasan pengembalian, atau koreksi yang perlu ditindaklanjuti...">${sheetLinksEsc(v.note)}</textarea></label>
-      <div class="verification-save-row"><span class="verification-updated">${v.verifiedAt ? 'Diverifikasi: '+sheetLinksEsc(formatVerificationDate(v.verifiedAt)) : 'Belum diverifikasi'}</span><button class="verification-save-btn rtp-verification-save" data-upload-id="${sheetLinksEsc(f.uploadId)}">💾 Simpan Verifikasi</button>${replaceHtml}</div>
-    </div>`:(f?.uploadId?`<div class="file-verification-legacy">Alur audit: Asesor PM OPD memeriksa → Auditor / PPUPD mengirim → BPKP verifikator akhir.${replacementNotice}${replaceHtml}</div>`:'<div class="file-verification-legacy">⚠️ File lama belum memiliki identitas upload. Upload ulang untuk mengaktifkan verifikasi.</div>');
+      <div class="verification-save-row"><span class="verification-updated">${v.verifiedAt ? 'Diverifikasi: '+sheetLinksEsc(formatVerificationDate(v.verifiedAt)) : 'Belum diverifikasi'}</span><button class="verification-save-btn rtp-verification-save" data-upload-id="${sheetLinksEsc(f.uploadId)}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg> Simpan Verifikasi</button>${replaceHtml}</div>
+    </div>`:(f?.uploadId?`<div class="file-verification-legacy">Alur audit: Asesor PM OPD memeriksa → Auditor / PPUPD mengirim → BPKP verifikator akhir.${replacementNotice}${replaceHtml}</div>`:'<div class="file-verification-legacy"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-alert"/></svg> File lama belum memiliki identitas upload. Upload ulang untuk mengaktifkan verifikasi.</div>');
     const canDeleteRtp=!['irban','bpkp'].includes(String(currentUser?.role||''));
-    return `<div class="rtp-file-item rtp-file-item-expanded"><div class="rtp-file-top"><div><div class="rtp-file-name">📄 ${sheetLinksEsc(f.fileName||'File')}</div><div class="rtp-file-meta">${status}${f.uploadedAt?' · '+sheetLinksEsc(f.uploadedAt):''}</div></div><div class="rtp-file-actions">${previewButton}${workflowButton}${retry}${canDeleteRtp?`<button class="rtp-delete-btn" data-index="${i}">Hapus</button>`:''}</div></div>${verifyHtml}</div>`;
+    return `<div class="rtp-file-item rtp-file-item-expanded"><div class="rtp-file-top"><div><div class="rtp-file-name"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-file"/></svg> ${sheetLinksEsc(f.fileName||'File')}</div><div class="rtp-file-meta">${status}${f.uploadedAt?' · '+sheetLinksEsc(f.uploadedAt):''}</div></div><div class="rtp-file-actions">${previewButton}${workflowButton}${retry}${canDeleteRtp?`<button class="rtp-delete-btn" data-index="${i}">Hapus</button>`:''}</div></div>${verifyHtml}</div>`;
   }).join('')+'</div>';
   updateRtpVerificationTableSummary(row);
 }
 
-async function openRtpEvidenceModal(id){const row=rows.find(r=>r.id===id);if(!row)return;const canUpload=['admin','auditor','opd'].includes(String(currentUser?.role||''));['rtpEvidenceChoose','rtpEvidenceFolderSave'].forEach(k=>{const el=document.getElementById(k);if(el)el.style.display=canUpload?'inline-flex':'none';});const modal=document.getElementById('rtpEvidenceModal');const opdName=document.getElementById('rtpEvidenceOpdName');if(!modal||!opdName){console.error('Modal Evidence RTP belum tersedia di DOM.');return;}rtpEvidenceEditingRowId=id;opdName.textContent=row.opd||'Tanpa Nama';const folderInput=document.getElementById('rtpEvidenceFolderName');const preview=document.getElementById('rtpEvidenceFolderPreview');const setPreview=()=>{if(preview)preview.textContent=(folderInput?.value||'').trim()||'Evidence RTP';};if(folderInput){folderInput.value=row.rtpEvidenceFolder||'Evidence RTP';folderInput.oninput=setPreview;}setPreview();modal.classList.add('active');rtpEvidenceSetStatus('Memuat daftar evidence RTP...');try{const d=await callServer('getRtpEvidence',{opdId:id,year:currentYear});row.rtpEvidence=Array.isArray(d.rtpEvidence)?d.rtpEvidence:[];row.rtpEvidenceFolder=d.folderName||row.rtpEvidenceFolder||'Evidence RTP';row.rtpEvidenceFolderId=d.folderId||row.rtpEvidenceFolderId||null;row.rtpEvidenceFolderUrl=d.folderUrl||row.rtpEvidenceFolderUrl||null;if(folderInput)folderInput.value=row.rtpEvidenceFolder;setPreview();renderRtpEvidenceList(row);rtpEvidenceSetStatus(row.rtpEvidenceFolderUrl?'✅ Folder Google Drive terhubung. Silakan upload file.':'Silakan tulis nama folder, lalu upload file.','success');}catch(err){rtpEvidenceSetStatus('Gagal memuat: '+err.message,'error');}}
+async function openRtpEvidenceModal(id){const row=rows.find(r=>r.id===id);if(!row)return;const canUpload=['admin','auditor','opd'].includes(String(currentUser?.role||''));['rtpEvidenceChoose','rtpEvidenceFolderSave'].forEach(k=>{const el=document.getElementById(k);if(el)el.style.display=canUpload?'inline-flex':'none';});const modal=document.getElementById('rtpEvidenceModal');const opdName=document.getElementById('rtpEvidenceOpdName');if(!modal||!opdName){console.error('Modal Evidence RTP belum tersedia di DOM.');return;}rtpEvidenceEditingRowId=id;opdName.textContent=row.opd||'Tanpa Nama';const folderInput=document.getElementById('rtpEvidenceFolderName');const preview=document.getElementById('rtpEvidenceFolderPreview');const setPreview=()=>{if(preview)preview.textContent=(folderInput?.value||'').trim()||'Evidence RTP';};if(folderInput){folderInput.value=row.rtpEvidenceFolder||'Evidence RTP';folderInput.oninput=setPreview;}setPreview();modal.classList.add('active');rtpEvidenceSetStatus('Memuat daftar evidence RTP...');try{const d=await callServer('getRtpEvidence',{opdId:id,year:currentYear});row.rtpEvidence=Array.isArray(d.rtpEvidence)?d.rtpEvidence:[];row.rtpEvidenceFolder=d.folderName||row.rtpEvidenceFolder||'Evidence RTP';row.rtpEvidenceFolderId=d.folderId||row.rtpEvidenceFolderId||null;row.rtpEvidenceFolderUrl=d.folderUrl||row.rtpEvidenceFolderUrl||null;if(folderInput)folderInput.value=row.rtpEvidenceFolder;setPreview();renderRtpEvidenceList(row);rtpEvidenceSetStatus(row.rtpEvidenceFolderUrl?'Folder Google Drive terhubung. Silakan upload file.':'Silakan tulis nama folder, lalu upload file.','success');}catch(err){rtpEvidenceSetStatus('Gagal memuat: '+err.message,'error');}}
 async function uploadRtpEvidence(file){
   const row=rows.find(r=>r.id===rtpEvidenceEditingRowId);
   if(!row||!file)return;
@@ -4489,15 +4727,15 @@ async function uploadRtpEvidence(file){
   const d=await callServerWithRetry('uploadRtpEvidence',{__binaryFile:file,opdId:row.id,opdName:row.opd||'OPD',year:currentYear,folderName,fileName:file.name,fileType:file.type||'application/octet-stream',uploadId},3);
   if(d.r2Saved&&d.r2Key){pendingUploadFiles.delete(uploadId);await deletePendingUploadFromIndexedDB(uploadId);}else{pendingRecord.r2Key=null;pendingRecord.nextRetryAt=Date.now()+5000;await savePendingUploadToIndexedDB(pendingRecord);}
   row.rtpEvidence=Array.isArray(d.rtpEvidence)?d.rtpEvidence:[];row.rtpEvidenceFolder=d.folderName||folderName;row.rtpEvidenceFolderId=d.gdriveFolderId||row.rtpEvidenceFolderId||null;row.rtpEvidenceFolderUrl=d.folderUrl||row.rtpEvidenceFolderUrl||null;renderRtpEvidenceList(row);render();
-  rtpEvidenceSetStatus(d.syncStatus==='done'?'✅ File masuk Google Drive + R2.':(d.syncStatus==='retrying'?'🔄 File tersimpan di R2; pengiriman dan verifikasi Google Drive berjalan otomatis.':'🔄 File tersimpan di R2; pengiriman dan verifikasi Google Drive berjalan otomatis.'),'success');
+  rtpEvidenceSetStatus(d.syncStatus==='done'?'File masuk Google Drive + R2.':(d.syncStatus==='retrying'?'File tersimpan di R2; pengiriman dan verifikasi Google Drive berjalan otomatis.':'File tersimpan di R2; pengiriman dan verifikasi Google Drive berjalan otomatis.'),'success');
 }
 
-document.getElementById('rtpEvidenceFolderSave')?.addEventListener('click',async()=>{const row=rows.find(r=>r.id===rtpEvidenceEditingRowId);const input=document.getElementById('rtpEvidenceFolderName');const preview=document.getElementById('rtpEvidenceFolderPreview');if(!row||!input)return;const folderName=(input.value||'').trim()||'Evidence RTP';if(folderName.length>100){rtpEvidenceSetStatus('Nama folder maksimal 100 karakter.','error');return;}try{rtpEvidenceSetStatus('Menyimpan nama folder...');const d=await callServerWithRetry('saveRtpEvidenceFolder',{opdId:row.id,year:currentYear,folderName});row.rtpEvidenceFolder=d.folderName||folderName;row.rtpEvidenceFolderId=d.gdriveFolderId||null;row.rtpEvidenceFolderUrl=d.folderUrl||null;input.value=row.rtpEvidenceFolder;if(preview)preview.textContent=row.rtpEvidenceFolder;rtpEvidenceSetStatus(d.folderUrl?'✅ Folder Google Drive berhasil dibuat/ditautkan. File berikutnya akan masuk ke folder ini.':'Nama folder tersimpan.','success');}catch(err){rtpEvidenceSetStatus('Gagal menyimpan nama folder: '+err.message,'error');}});document.getElementById('rtpEvidenceChoose')?.addEventListener('click',()=>document.getElementById('rtpEvidenceInput')?.click());document.getElementById('rtpEvidenceInput')?.addEventListener('change',async e=>{
+document.getElementById('rtpEvidenceFolderSave')?.addEventListener('click',async()=>{const row=rows.find(r=>r.id===rtpEvidenceEditingRowId);const input=document.getElementById('rtpEvidenceFolderName');const preview=document.getElementById('rtpEvidenceFolderPreview');if(!row||!input)return;const folderName=(input.value||'').trim()||'Evidence RTP';if(folderName.length>100){rtpEvidenceSetStatus('Nama folder maksimal 100 karakter.','error');return;}try{rtpEvidenceSetStatus('Menyimpan nama folder...');const d=await callServerWithRetry('saveRtpEvidenceFolder',{opdId:row.id,year:currentYear,folderName});row.rtpEvidenceFolder=d.folderName||folderName;row.rtpEvidenceFolderId=d.gdriveFolderId||null;row.rtpEvidenceFolderUrl=d.folderUrl||null;input.value=row.rtpEvidenceFolder;if(preview)preview.textContent=row.rtpEvidenceFolder;rtpEvidenceSetStatus(d.folderUrl?'Folder Google Drive berhasil dibuat/ditautkan. File berikutnya akan masuk ke folder ini.':'Nama folder tersimpan.','success');}catch(err){rtpEvidenceSetStatus('Gagal menyimpan nama folder: '+err.message,'error');}});document.getElementById('rtpEvidenceChoose')?.addEventListener('click',()=>document.getElementById('rtpEvidenceInput')?.click());document.getElementById('rtpEvidenceInput')?.addEventListener('change',async e=>{
   const files=Array.from(e.target.files||[]);
   try {
     validateSelectedUploadFiles(files, 'file Evidence RTP');
   } catch(err) {
-    rtpEvidenceSetStatus('❌ ' + err.message, 'error');
+    rtpEvidenceSetStatus(' ' + err.message, 'error');
     e.target.value='';
     return;
   }
@@ -4511,7 +4749,7 @@ document.getElementById('rtpEvidenceFolderSave')?.addEventListener('click',async
   };
   const workers=Array.from({length:Math.min(3,Math.max(1,files.length))},()=>worker());
   await Promise.all(workers);
-  rtpEvidenceSetStatus(failed?`Selesai: ${done} berhasil, ${failed} gagal.`:`✅ ${done} file diterima R2; Google Drive diproses otomatis tanpa klik ulang.` ,failed?'error':'success');
+  rtpEvidenceSetStatus(failed?`Selesai: ${done} berhasil, ${failed} gagal.`:`${done} file diterima R2; Google Drive diproses otomatis tanpa klik ulang.` ,failed?'error':'success');
   e.target.value='';
 });document.getElementById('rtpEvidenceList')?.addEventListener('click',async e=>{
   const vb=e.target.closest('.rtp-verification-save');
@@ -4521,7 +4759,7 @@ document.getElementById('rtpEvidenceFolderSave')?.addEventListener('click',async
     const panel=vb.closest('.file-verification-panel');
     const statusEl=panel?.querySelector('.verification-updated');
     try{
-      if(statusEl)statusEl.textContent='⏳ Menyimpan verifikasi...';
+      if(statusEl)setUiLabel(statusEl,'clock','Menyimpan verifikasi...');
       await saveRtpEvidenceVerification(row,file.uploadId,{
         name:panel?.querySelector('.rtp-verify-examiner'),
         note:panel?.querySelector('.rtp-verify-note'),
@@ -4529,7 +4767,7 @@ document.getElementById('rtpEvidenceFolderSave')?.addEventListener('click',async
         button:vb
       });
       if(statusEl)statusEl.style.color='#166534';
-    }catch(err){if(statusEl){statusEl.textContent='❌ '+(err.message||err);statusEl.style.color='#b91c1c';}}
+    }catch(err){if(statusEl){statusEl.textContent=' '+(err.message||err);statusEl.style.color='#b91c1c';}}
     return;
   }
   const rpb=e.target.closest('.rtp-replace-btn');
@@ -5136,7 +5374,7 @@ function renderQaApipChecklist(){
     const diagPages=Math.max(1,Math.ceil(rejected.length/QA_APIP_DIAGNOSTIC_PAGE_SIZE));
     qaApipDiagnosticPage=Math.max(0,Math.min(qaApipDiagnosticPage,diagPages-1));
     const diagStart=qaApipDiagnosticPage*QA_APIP_DIAGNOSTIC_PAGE_SIZE;
-    html+=`<details class="qa-mapping-diagnostic" ${qaApipDiagnosticPage>0?'open':''}><summary>⚠ ${rejected.length} evidence belum sesuai target akun — seluruh file tetap terdata</summary><p><b>Perlu rekonsiliasi data:</b> file T2/KK3.2 tidak otomatis menjadi T1/KK3.1. Periksa target dan parameter sumber sebelum koreksi. File masih dapat dipratinjau dan tercantum di ekspor Excel, tetapi tidak masuk nilai QA yang salah target.</p><div class="qa-mapping-list">${rejected.slice(diagStart,diagStart+QA_APIP_DIAGNOSTIC_PAGE_SIZE).map(f=>`<div><b>${escapeHtml(qaApipFileName(f))}</b><span>${escapeHtml(f.evidenceKey||'tanpa key')} · ${escapeHtml(f.subunsur||'?')}/${escapeHtml(f.paramId||'?')} · Grade ${escapeHtml(f.grade||'?')} · ${escapeHtml((f.qaTargetCodes||[]).join(',')||'target tidak diketahui')} · ${escapeHtml(f.qaMappingWarning||'Target tidak berlaku untuk akun ini')}</span>${f.uploadId?`<button type="button" class="qa-preview-file-btn evidence-preview-btn" data-opd-id="${escapeHtml(String(qaApipCurrentRow.id))}" data-upload-id="${escapeHtml(String(f.uploadId))}" data-file-name="${escapeHtml(qaApipFileName(f))}" data-file-type="${escapeHtml(f.fileType||'application/octet-stream')}">Pratinjau</button>`:''}</div>`).join('')}</div><div class="qa-diagnostic-pager"><span>${diagStart+1}–${Math.min(diagStart+QA_APIP_DIAGNOSTIC_PAGE_SIZE,rejected.length)} dari ${rejected.length} file</span><button type="button" data-qa-diagnostic="prev" ${qaApipDiagnosticPage===0?'disabled':''}>Sebelumnya</button><button type="button" data-qa-diagnostic="next" ${qaApipDiagnosticPage>=diagPages-1?'disabled':''}>Berikutnya</button></div></details>`;
+    html+=`<details class="qa-mapping-diagnostic" ${qaApipDiagnosticPage>0?'open':''}><summary><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-alert"/></svg> ${rejected.length} evidence belum sesuai target akun — seluruh file tetap terdata</summary><p><b>Perlu rekonsiliasi data:</b> file T2/KK3.2 tidak otomatis menjadi T1/KK3.1. Periksa target dan parameter sumber sebelum koreksi. File masih dapat dipratinjau dan tercantum di ekspor Excel, tetapi tidak masuk nilai QA yang salah target.</p><div class="qa-mapping-list">${rejected.slice(diagStart,diagStart+QA_APIP_DIAGNOSTIC_PAGE_SIZE).map(f=>`<div><b>${escapeHtml(qaApipFileName(f))}</b><span>${escapeHtml(f.evidenceKey||'tanpa key')} · ${escapeHtml(f.subunsur||'?')}/${escapeHtml(f.paramId||'?')} · Grade ${escapeHtml(f.grade||'?')} · ${escapeHtml((f.qaTargetCodes||[]).join(',')||'target tidak diketahui')} · ${escapeHtml(f.qaMappingWarning||'Target tidak berlaku untuk akun ini')}</span>${f.uploadId?`<button type="button" class="qa-preview-file-btn evidence-preview-btn" data-opd-id="${escapeHtml(String(qaApipCurrentRow.id))}" data-upload-id="${escapeHtml(String(f.uploadId))}" data-file-name="${escapeHtml(qaApipFileName(f))}" data-file-type="${escapeHtml(f.fileType||'application/octet-stream')}">Pratinjau</button>`:''}</div>`).join('')}</div><div class="qa-diagnostic-pager"><span>${diagStart+1}–${Math.min(diagStart+QA_APIP_DIAGNOSTIC_PAGE_SIZE,rejected.length)} dari ${rejected.length} file</span><button type="button" data-qa-diagnostic="prev" ${qaApipDiagnosticPage===0?'disabled':''}>Sebelumnya</button><button type="button" data-qa-diagnostic="next" ${qaApipDiagnosticPage>=diagPages-1?'disabled':''}>Berikutnya</button></div></details>`;
   }
   pageGroups.forEach(group=>{
     const it=group.first;const sub=escapeHtml(it.subunsur||'');const name=escapeHtml(it.parameter||'');
@@ -5244,7 +5482,7 @@ async function saveQaApipChecklistFromDom(rowEl){
   const state=qaApipReadStateFromRow(rowEl);state.fileUploadId=String(rowEl.dataset.qaUploadId||'');qaApipSetState(itemId,state);qaApipUpdateModalSummary(targetRow);
   const params={opdId:targetRow.id,year:targetYear,subunsur:item.subCode,paramId:item.paramId,grade:item.grade,itemNo:item.itemNo,fileUploadId:state.fileUploadId,availability:state.availability,identityDoc:state.identityDoc,validity:state.validity,periodOk:state.periodOk,substance:state.substance,note:state.note,examinerName:''};
   const isSameContext=()=>Boolean(qaApipCurrentRow&&String(qaApipCurrentRow.id)===String(targetRow.id)&&String(currentYear)===String(targetYear));
-  if(isSameContext())qaApipSetStatus('⏳ Menyimpan perubahan QA APIP...');
+  if(isSameContext())qaApipSetStatus('Menyimpan perubahan QA APIP...');
   try{
     const d=await callServerWithRetry(item.extraFileReview?'saveQaApipFileReview':'saveQaApipItem',params,3);
     if(d?.item&&isSameContext())qaApipSetState(itemId,qaApipNormalizeState(d.item));
@@ -5252,8 +5490,8 @@ async function saveQaApipChecklistFromDom(rowEl){
       const enriched={...d.summary,evidenceFiles:Number(d.summary.evidenceFiles??targetRow.qaApipSummary?.evidenceFiles??0)};
       targetRow.qaApipSummary=enriched;targetRow.qaApip=d.summary.status||targetRow.qaApip;updateQaApipTableSummary(targetRow,enriched);
     }
-    if(isSameContext()){qaApipUpdateModalSummary(qaApipCurrentRow);qaApipSetStatus('✓ Perubahan QA APIP tersimpan otomatis.','success');}
-  }catch(err){if(isSameContext())qaApipSetStatus('❌ Gagal menyimpan QA APIP: '+(err.message||err),'error');}
+    if(isSameContext()){qaApipUpdateModalSummary(qaApipCurrentRow);qaApipSetStatus('Perubahan QA APIP tersimpan otomatis.','success');}
+  }catch(err){if(isSameContext())qaApipSetStatus('Gagal menyimpan QA APIP: '+(err.message||err),'error');}
 }
 function scheduleQaApipSave(rowEl){
   if(!rowEl)return;const key=String(rowEl.dataset.qaItem||'');clearTimeout(qaApipSaveTimers.get(key));
@@ -5277,8 +5515,16 @@ async function refreshQaApipEvidenceFiles(silent=false){
   return promise;
 }
 function scheduleQaApipEvidenceRefresh(){
-  clearTimeout(qaApipRefreshTimer);
-  qaApipRefreshTimer=setTimeout(()=>{qaApipRefreshTimer=null;refreshQaApipEvidenceFiles(true).catch(()=>{});},950);
+  if(qaApipRefreshTimer)return;
+  qaApipRefreshTimer=setTimeout(()=>{
+    qaApipRefreshTimer=null;
+    if(!qaApipCurrentRow||!document.getElementById('qaApipModal')?.classList.contains('active'))return;
+    if(document.hidden||isEditingFormField()||qaApipSaveTimers.size||qaApipRefreshPromise){
+      scheduleQaApipEvidenceRefresh();
+      return;
+    }
+    refreshQaApipEvidenceFiles(true).catch(()=>{});
+  },1000+Math.random()*500);
 }
 async function refreshQaApipEvidenceFilesInner(silent=false){
   if(!qaApipCurrentRow)return;
@@ -5287,11 +5533,12 @@ async function refreshQaApipEvidenceFilesInner(silent=false){
     const d=await callServerWithRetry('getWorkbookEvidenceFiles',{opdId:rowId,year},2);
     // Abaikan respons akun/tahun lama jika pengguna sudah pindah modal.
     if(!qaApipCurrentRow||String(qaApipCurrentRow.id)!==rowId||currentYear!==year)return;
+    if(silent&&(isEditingFormField()||qaApipSaveTimers.size)){scheduleQaApipEvidenceRefresh();return;}
     qaApipIndexEvidence(d?.files||[]);
     qaApipExtraItems=new Map();
     qaApipUpdateModalSummary(qaApipCurrentRow);
     renderQaApipModal(); // Form, Rekap Parameter, dan Rekap Unsur memakai data terbaru.
-    if(!silent)qaApipSetStatus('✓ Tarikan Evidence Struktur & Proses diperbarui.','success');
+    if(!silent)qaApipSetStatus('Tarikan Evidence Struktur & Proses diperbarui.','success');
   }catch(err){if(!silent)qaApipSetStatus('Tidak dapat memperbarui tarikan evidence: '+(err.message||err),'error');}
 }
 function qaApipXmlEscape(value){
@@ -5424,7 +5671,7 @@ async function qaApipAddFullEvidenceSheet(zip){
 }
 async function exportQaApipExcel(){
   if(!qaApipCurrentRow||!qaApipMaster){qaApipSetStatus('Export Excel QA APIP tidak tersedia.','error');return;}
-  const btn=document.getElementById('qaApipExport');if(btn){btn.disabled=true;btn.textContent='⏳ Menyiapkan Excel...';}
+  const btn=document.getElementById('qaApipExport');if(btn){btn.disabled=true;setUiLabel(btn,'clock','Menyiapkan Excel...');}
   try{
     await ensureExportLibrary('JSZip');
     // Muat ulang sumber file sekali agar isi export mengikutkan upload Evidence Struktur & Proses yang paling baru.
@@ -5477,9 +5724,9 @@ async function exportQaApipExcel(){
     const safe=(qaApipCurrentRow.opd||'OPD').replace(/[\\/:*?"<>|]/g,' ').trim().substring(0,65)||'OPD';
     const filename=`${safe}-${currentYear}-Penjaminan-Kualitas-QA-APIP.xlsx`;
     const objectUrl=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=objectUrl;anchor.download=filename;anchor.style.display='none';document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),1500);
-    qaApipSetStatus(`✓ Ekspor Excel QA berhasil: ${fullFileCount} file tercatat satu per baris pada sheet Evidence per File. Empat sheet dan rumus template QA lama tetap dipertahankan.`,'success');
-  }catch(err){qaApipSetStatus('❌ Export QA APIP gagal: '+(err.message||err),'error');}
-  finally{if(btn){btn.disabled=false;btn.textContent='⬇️ Export Excel';}}
+    qaApipSetStatus(`Ekspor Excel QA berhasil: ${fullFileCount} file tercatat satu per baris pada sheet Evidence per File. Empat sheet dan rumus template QA lama tetap dipertahankan.`,'success');
+  }catch(err){qaApipSetStatus('Export QA APIP gagal: '+(err.message||err),'error');}
+  finally{if(btn){btn.disabled=false;setUiLabel(btn,'download','Export Excel');}}
 }
 let qaMappingPage=0;
 let qaMappingSearch='';
@@ -5554,7 +5801,7 @@ async function openQaApipModal(id){
     if(!stillCurrent())return;
     const loaded=await loadQaApipData(row);
     if(!loaded||!stillCurrent())return;
-    qaApipSetStatus(`✓ ${qaApipEvidenceFiles.length} file unik ditarik. Pemetaan KK3.1–KK3.4 tersedia pada tab Pemetaan Evidence.${workbookEvidenceMaster?.liveSourceStatus?.live?' Master PM live terhubung.':' Snapshot tersedia; pembaruan master live diperiksa terpisah.'}`,'success');renderQaApipModal();
+    qaApipSetStatus(`${qaApipEvidenceFiles.length} file unik ditarik. Pemetaan KK3.1–KK3.4 tersedia pada tab Pemetaan Evidence.${workbookEvidenceMaster?.liveSourceStatus?.live?'Master PM live terhubung.':' Snapshot tersedia; pembaruan master live diperiksa terpisah.'}`,'success');renderQaApipModal();
   }
   catch(err){if(stillCurrent())qaApipSetStatus('Gagal memuat QA APIP: '+(err.message||err),'error');}
 }
@@ -5693,7 +5940,7 @@ function kkRpjmdRenderMapping(){
  const options=goals.map(g=>`<option value="${escapeHtml(g.code)}">${escapeHtml(g.code+' · '+g.name)}</option>`).join('');
  const referenceHtml=`<details class="kk-pm-rpjmd-reference"><summary>Lihat daftar indikator dan target tahunan RPJMD</summary>${(kkRpjmdMaster?.objectives||[]).map(o=>`<section><h5>${escapeHtml(o.code+' · '+o.name)}</h5>${(o.objectiveIndicators||[]).map(i=>`<div class="kk-pm-rpjmd-indicator"><b>Indikator tujuan: ${escapeHtml(i.name)}</b><span>${Object.entries(i.targets||{}).map(([y,v])=>escapeHtml(y+': '+v)).join(' · ')}</span></div>`).join('')}${(o.goals||[]).map(g=>`<div class="kk-pm-rpjmd-indicator"><b>${escapeHtml(g.code+' · '+g.name)}</b>${(g.indicators||[]).map(i=>`<span>${escapeHtml(i.name)} — ${Object.entries(i.targets||{}).map(([y,v])=>escapeHtml(y+': '+v)).join(' · ')}</span>`).join('')}</div>`).join('')}</section>`).join('')}</details>`;
  return `<div class="kk-pm-rpjmd-intro"><div class="kk-pm-kicker">MASTER DOKUMEN PERENCANAAN</div><h4>${escapeHtml(kkRpjmdMaster?.vision||'RPJMD 2025–2029')}</h4><p>Sumber: Perda Kabupaten Mahakam Ulu Nomor 1 Tahun 2026, Bab III §3.1.2, Tabel 3.6 (halaman tercetak 195–198). Pemetaan ini menghubungkan kertas kerja penetapan tujuan dengan sasaran daerah. Pemetaan <b>tidak otomatis menentukan grade, skor SPIP, MRI, IEPK, atau nilai resmi</b>; penilaian tetap mengikuti parameter dan formula workbook BPKP.</p><div class="kk-pm-rpjmd-stats"><span><b>${(kkRpjmdMaster?.objectives||[]).length}</b> tujuan RPJMD</span><span><b>${goals.length}</b> sasaran strategis</span><span><b>2025–2029</b> periode RPJMD</span></div></div>${referenceHtml}
- ${KK_RPJMD_WORKPAPERS.map(w=>{const m=kkRpjmdMappings.get(w.code)||{};const selected=new Set(Array.isArray(m.goalCodes)?m.goalCodes:[]);return `<section class="kk-pm-rpjmd-card" data-rpjmd-card="${escapeHtml(w.code)}"><div class="kk-pm-rpjmd-card-head"><div><h5>${escapeHtml(w.title)}</h5><p>${escapeHtml(w.hint)}</p></div><span class="kk-pm-rpjmd-status ${m.status==='Terverifikasi'?'is-verified':m.status==='Perlu Perbaikan'?'is-returned':'is-pending'}">${escapeHtml(m.status||'Belum Diajukan')}</span></div><label for="rpjmd-goals-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}">Sasaran/tujuan RPJMD terkait (pilih satu atau lebih)</label><select multiple size="5" id="rpjmd-goals-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}" data-rpjmd-goals="${escapeHtml(w.code)}">${options.replace(/<option value="([^"]+)">/g,(all,code)=>`<option value="${code}"${selected.has(code)?' selected':''}>`)}</select><small>Pilih dengan Ctrl (Windows) untuk beberapa sasaran. Jangan pilih sasaran hanya karena nama mirip; pastikan ada hubungan logis dengan sasaran, program, kegiatan atau indikator.</small><label for="rpjmd-rationale-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}">Uraian hubungan/keterkaitan</label><textarea id="rpjmd-rationale-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}" data-rpjmd-rationale="${escapeHtml(w.code)}" rows="3" maxlength="3000" placeholder="Jelaskan hubungan sasaran dengan Renstra/Renja, program/kegiatan, indikator, risiko, dan bukti pendukung.">${escapeHtml(m.rationale||'')}</textarea><div class="kk-pm-rpjmd-card-foot"><small>${m.updatedAt?'Diperbarui '+escapeHtml(new Date(m.updatedAt).toLocaleString('id-ID')):'Belum ada data tersimpan'}${m.verifierName?' · Verifikator: '+escapeHtml(m.verifierName):''}</small><button type="button" class="kk-pm-action" data-rpjmd-save="${escapeHtml(w.code)}">Simpan & Ajukan Verifikasi</button></div>${m.verifierNote?`<div class="kk-pm-rpjmd-note"><b>Catatan verifikasi:</b> ${escapeHtml(m.verifierNote)}</div>`:''}${canVerify&&m.status==='Menunggu Verifikasi'?`<div class="kk-pm-rpjmd-verify"><input data-rpjmd-verifier="${escapeHtml(w.code)}" value="${escapeHtml(currentUser?.displayName||currentUser?.username||'')}" placeholder="Nama verifikator"/><input data-rpjmd-verifier-note="${escapeHtml(w.code)}" placeholder="Catatan (wajib bila perlu perbaikan)" value=""/><button type="button" data-rpjmd-verify="${escapeHtml(w.code)}" data-rpjmd-decision="Terverifikasi">✓ Verifikasi</button><button type="button" data-rpjmd-verify="${escapeHtml(w.code)}" data-rpjmd-decision="Perlu Perbaikan">↩ Kembalikan</button></div>`:''}</section>`;}).join('')}
+ ${KK_RPJMD_WORKPAPERS.map(w=>{const m=kkRpjmdMappings.get(w.code)||{};const selected=new Set(Array.isArray(m.goalCodes)?m.goalCodes:[]);return `<section class="kk-pm-rpjmd-card" data-rpjmd-card="${escapeHtml(w.code)}"><div class="kk-pm-rpjmd-card-head"><div><h5>${escapeHtml(w.title)}</h5><p>${escapeHtml(w.hint)}</p></div><span class="kk-pm-rpjmd-status ${m.status==='Terverifikasi'?'is-verified':m.status==='Perlu Perbaikan'?'is-returned':'is-pending'}">${escapeHtml(m.status||'Belum Diajukan')}</span></div><label for="rpjmd-goals-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}">Sasaran/tujuan RPJMD terkait (pilih satu atau lebih)</label><select multiple size="5" id="rpjmd-goals-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}" data-rpjmd-goals="${escapeHtml(w.code)}">${options.replace(/<option value="([^"]+)">/g,(all,code)=>`<option value="${code}"${selected.has(code)?' selected':''}>`)}</select><small>Pilih dengan Ctrl (Windows) untuk beberapa sasaran. Jangan pilih sasaran hanya karena nama mirip; pastikan ada hubungan logis dengan sasaran, program, kegiatan atau indikator.</small><label for="rpjmd-rationale-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}">Uraian hubungan/keterkaitan</label><textarea id="rpjmd-rationale-${escapeHtml(w.code.replace(/[^A-Za-z0-9]/g,''))}" data-rpjmd-rationale="${escapeHtml(w.code)}" rows="3" maxlength="3000" placeholder="Jelaskan hubungan sasaran dengan Renstra/Renja, program/kegiatan, indikator, risiko, dan bukti pendukung.">${escapeHtml(m.rationale||'')}</textarea><div class="kk-pm-rpjmd-card-foot"><small>${m.updatedAt?'Diperbarui '+escapeHtml(new Date(m.updatedAt).toLocaleString('id-ID')):'Belum ada data tersimpan'}${m.verifierName?' · Verifikator: '+escapeHtml(m.verifierName):''}</small><button type="button" class="kk-pm-action" data-rpjmd-save="${escapeHtml(w.code)}">Simpan & Ajukan Verifikasi</button></div>${m.verifierNote?`<div class="kk-pm-rpjmd-note"><b>Catatan verifikasi:</b> ${escapeHtml(m.verifierNote)}</div>`:''}${canVerify&&m.status==='Menunggu Verifikasi'?`<div class="kk-pm-rpjmd-verify"><input data-rpjmd-verifier="${escapeHtml(w.code)}" value="${escapeHtml(currentUser?.displayName||currentUser?.username||'')}" placeholder="Nama verifikator"/><input data-rpjmd-verifier-note="${escapeHtml(w.code)}" placeholder="Catatan (wajib bila perlu perbaikan)" value=""/><button type="button" data-rpjmd-verify="${escapeHtml(w.code)}" data-rpjmd-decision="Terverifikasi"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> Verifikasi</button><button type="button" data-rpjmd-verify="${escapeHtml(w.code)}" data-rpjmd-decision="Perlu Perbaikan"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-back"/></svg> Kembalikan</button></div>`:''}</section>`;}).join('')}
  <div class="kk-pm-rpjmd-note"><b>Alur peran:</b> OPD mengisi dan mengajukan; BP4D/Bappelitbangda mengoordinasikan konsistensi sasaran dan perencanaan; BPKAD menjadi pemilik data/validasi untuk ranah keuangan dan aset sesuai kewenangan; Inspektorat melakukan penelaahan/penjaminan kualitas. Akses verifikasi pada aplikasi saat ini dibatasi ke Admin dan Irban. Setiap pengajuan/keputusan dicatat pada audit trail.</div>`;
 }
 async function kkRpjmdSaveMapping(workpaperCode){
@@ -5751,7 +5998,7 @@ async function loadKkPmWorkbookData(row){
   // Replace the stale in-memory row pointer with the authoritative D1 link. Other
   // account sessions will similarly re-read D1 before opening a workbook.
   row.kkPmData={...(row.kkPmData||{}),workbook:kkPmWorkbookData};
-  if(d?.needsSync)kkPmSetStatus('⚠️ '+(d.needsSyncReason||'Workbook perlu disinkronkan dengan master PM terbaru.')+' Klik Buka Spreadsheet PM untuk memperbarui tautan otomatis; jika master tidak tersedia, aplikasi akan menampilkan penyebabnya dan tidak membuka file lama.','error');
+  if(d?.needsSync)kkPmSetStatus(' '+(d.needsSyncReason||'Workbook perlu disinkronkan dengan master PM terbaru.')+' Klik Buka Spreadsheet PM untuk memperbarui tautan otomatis; jika master tidak tersedia, aplikasi akan menampilkan penyebabnya dan tidak membuka file lama.','error');
   await ensureKkFullWorkbookManifestLoaded(kkPmWorkbookSheets);
   return d;
 }
@@ -5878,16 +6125,16 @@ function kkPmRenderAllSheets(){
   const scopeNote=assessmentScopeDescription(kkPmCurrentRow);
   const bp4dUrl=bp4dMasterWorkbookUrl();
   const isBp4d=assessmentOrgProfile(kkPmCurrentRow)==='BP4D';
-  const strategicLink=!isBp4d?`<div class="kk-pm-workbook-alert"><b>KKE 1.1 Sasaran Strategis Pemda:</b> dikelola satu pintu oleh BP4D/Bappelitbangda agar seluruh OPD mengacu pada master yang sama. ${bp4dUrl?`<a href="${escapeHtml(bp4dUrl)}" target="_blank" rel="noopener">↗️ Buka workbook master BP4D</a>`:'Workbook master BP4D belum tertaut; tambahkan/siapkan spreadsheet PM pada OPD BP4D terlebih dahulu.'}</div>`:'';
+  const strategicLink=!isBp4d?`<div class="kk-pm-workbook-alert"><b>KKE 1.1 Sasaran Strategis Pemda:</b> dikelola satu pintu oleh BP4D/Bappelitbangda agar seluruh OPD mengacu pada master yang sama. ${bp4dUrl?`<a href="${escapeHtml(bp4dUrl)}" target="_blank" rel="noopener"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg> Buka workbook master BP4D</a>`:'Workbook master BP4D belum tertaut; tambahkan/siapkan spreadsheet PM pada OPD BP4D terlebih dahulu.'}</div>`:'';
   const openUrl=kkPmWorkbookUrl(kkPmSelectedSheet||'');
   const current=kkPmWorkbookSheetByName(kkPmSelectedSheet||'');
   const sample=current?.sampleRows||[];
   const preview=current
-    ? `<div class="kk-pm-workbook-preview"><div class="kk-pm-workbook-preview-head"><div><div class="kk-pm-kicker">SHEET ${current.order} / ${sheets.length}</div><h4>${escapeHtml(current.sheetName)}</h4><p>${escapeHtml(current.description||'')}</p></div><div class="kk-pm-preview-actions">${openUrl?`<button type="button" class="kk-pm-action-link" data-pm-open-workbook="${escapeHtml(current.sheetName)}">↗️ Buka Sheet Ini</button>`:''}</div></div><div class="kk-pm-preview-meta"><span>Jenis <b>${escapeHtml(current.type==='workpaper'?'Kertas Kerja':'Pendukung/Referensi')}</b></span><span>Dimensi <b>${escapeHtml(current.dimension||'')}</b></span><span>Formula <b>${Number(current.formulaCount||0).toLocaleString('id-ID')}</b></span><span>Mode <b>Lazy-load</b></span></div><div class="kk-pm-sample-rows">${sample.map(r=>`<div class="kk-pm-sample-row"><b>Baris ${r.row}</b><div>${(r.cells||[]).map(c=>`<span><em>${escapeHtml(c[0])}</em> ${escapeHtml(String(c[1]).slice(0,220))}</span>`).join('')}</div></div>`).join('')}</div><div class="kk-pm-workbook-note"><b>Seluruh isi dan formula tetap utuh di Spreadsheet sumber.</b> Sheet besar seperti KK 5.2 tidak dimuat seluruh sel ke browser. Dashboard hanya memuat metadata + preview kecil, lalu operator membuka sheet asli saat perlu mengisi/menelusuri seluruh baris. Ini mencegah lag ketika banyak operator aktif.</div></div>`
+    ? `<div class="kk-pm-workbook-preview"><div class="kk-pm-workbook-preview-head"><div><div class="kk-pm-kicker">SHEET ${current.order} / ${sheets.length}</div><h4>${escapeHtml(current.sheetName)}</h4><p>${escapeHtml(current.description||'')}</p></div><div class="kk-pm-preview-actions">${openUrl?`<button type="button" class="kk-pm-action-link" data-pm-open-workbook="${escapeHtml(current.sheetName)}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg> Buka Sheet Ini</button>`:''}</div></div><div class="kk-pm-preview-meta"><span>Jenis <b>${escapeHtml(current.type==='workpaper'?'Kertas Kerja':'Pendukung/Referensi')}</b></span><span>Dimensi <b>${escapeHtml(current.dimension||'')}</b></span><span>Formula <b>${Number(current.formulaCount||0).toLocaleString('id-ID')}</b></span><span>Mode <b>Lazy-load</b></span></div><div class="kk-pm-sample-rows">${sample.map(r=>`<div class="kk-pm-sample-row"><b>Baris ${r.row}</b><div>${(r.cells||[]).map(c=>`<span><em>${escapeHtml(c[0])}</em> ${escapeHtml(String(c[1]).slice(0,220))}</span>`).join('')}</div></div>`).join('')}</div><div class="kk-pm-workbook-note"><b>Seluruh isi dan formula tetap utuh di Spreadsheet sumber.</b> Sheet besar seperti KK 5.2 tidak dimuat seluruh sel ke browser. Dashboard hanya memuat metadata + preview kecil, lalu operator membuka sheet asli saat perlu mengisi/menelusuri seluruh baris. Ini mencegah lag ketika banyak operator aktif.</div></div>`
     : `<div class="kk-pm-workbook-empty">Pilih sheet dari daftar yang sesuai jenis OPD untuk melihat metadata, preview, dan membuka sheet aslinya.</div>`;
   const workbookReady=!!wb.workbookUrl;
   const sheetCards=`<div class="kk-pm-sheet-group"><div class="kk-pm-sheet-group-title">Sheet tersedia untuk OPD ini · ${sheets.length} sheet</div>${sheets.map(x=>`<button type="button" class="kk-pm-workbook-sheet-card ${kkPmSelectedSheet===x.sheetName?'active':''}" data-pm-sheet="${escapeHtml(x.sheetName)}"><span class="kk-pm-sheet-order">${x.order}</span><div><b>${escapeHtml(x.sheetName)}</b><strong>${escapeHtml(x.description||'')}</strong><small>${escapeHtml(x.phase||'')} · ${escapeHtml(x.type==='workpaper'?'Kertas Kerja':'Pendukung/Referensi')} · ${escapeHtml(x.dimension||'—')} · ${Number(x.formulaCount||0).toLocaleString('id-ID')} formula</small></div><span class="kk-pm-sheet-arrow">→</span></button>`).join('')}</div>`;
-  return `<div class="kk-pm-sheet-head"><div><div class="kk-pm-kicker">WORKBOOK SINGLE SOURCE OF TRUTH</div><h4>Seluruh Workbook dari Awal sampai Akhir</h4><p>${escapeHtml(scopeNote)} Workbook terbaru mengikuti template KK PM dengan <b>${sheets.length} sheet yang ditampilkan untuk cakupan OPD ini</b>; master global tetap satu sumber dan data isian per OPD tetap terpisah.</p></div><div class="kk-pm-workbook-overview-actions">${workbookReady?`<button type="button" class="kk-pm-action-link" data-pm-open-workbook="">↗️ Buka Seluruh Workbook</button>`:'<span class="kk-pm-disabled-link">Spreadsheet PM belum dibuat</span>'}</div></div><div class="kk-pm-workbook-alert"><b>Hubungan data:</b> upload tetap dilakukan melalui <b>Evidence Struktur &amp; Proses</b>. Evidence yang memiliki evidenceKey yang sama akan muncul otomatis di KK PM. Nilai Maturitas SPIP, MRI, IEPK, dan Kapabilitas APIP dibaca dari <b>sel formula workbook KKLEAD_SPIP</b> dan tidak tersedia sebagai input manual.</div>${strategicLink}<div class="kk-pm-workbook-layout"><div class="kk-pm-workbook-sheet-list">${sheetCards}</div><div class="kk-pm-workbook-detail">${preview}</div></div>`;
+  return `<div class="kk-pm-sheet-head"><div><div class="kk-pm-kicker">WORKBOOK SINGLE SOURCE OF TRUTH</div><h4>Seluruh Workbook dari Awal sampai Akhir</h4><p>${escapeHtml(scopeNote)} Workbook terbaru mengikuti template KK PM dengan <b>${sheets.length} sheet yang ditampilkan untuk cakupan OPD ini</b>; master global tetap satu sumber dan data isian per OPD tetap terpisah.</p></div><div class="kk-pm-workbook-overview-actions">${workbookReady?`<button type="button" class="kk-pm-action-link" data-pm-open-workbook=""><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg> Buka Seluruh Workbook</button>`:'<span class="kk-pm-disabled-link">Spreadsheet PM belum dibuat</span>'}</div></div><div class="kk-pm-workbook-alert"><b>Hubungan data:</b> upload tetap dilakukan melalui <b>Evidence Struktur &amp; Proses</b>. Evidence yang memiliki evidenceKey yang sama akan muncul otomatis di KK PM. Nilai Maturitas SPIP, MRI, IEPK, dan Kapabilitas APIP dibaca dari <b>sel formula workbook KKLEAD_SPIP</b> dan tidak tersedia sebagai input manual.</div>${strategicLink}<div class="kk-pm-workbook-layout"><div class="kk-pm-workbook-sheet-list">${sheetCards}</div><div class="kk-pm-workbook-detail">${preview}</div></div>`;
 }
 function kkPmRenderModal(){
   if(!kkPmCurrentRow)return;const allowed=new Set(kkPmTargetsForRow());
@@ -5906,21 +6153,21 @@ async function kkPmSaveParameter(target,sub,paramId){
   const level=KK_PM_GRADE_LEVEL[data.gradeResult]||0; const prev={...kkPmGetState(target,sub,paramId),...data,conclusion:data.gradeResult?`Grade ${data.gradeResult} · Level ${level}`:'Belum ditetapkan',updatedAt:Date.now()}; kkPmSetState(target,sub,paramId,prev);
   const card=document.querySelector(`.kk-pm-param-card details`); // no-op; state drives re-render on the next blur/change if needed
   try{
-    kkPmSetStatus('⏳ Menyimpan perubahan KK PM SPIP...');
+    kkPmSetStatus('Menyimpan perubahan KK PM SPIP...');
     const d=await callServerWithRetry('saveKkPmItem',{opdId:kkPmCurrentRow.id,year:currentYear,target,subunsur:sub,paramId,...data,updatedBy:''},3);
-    if(d?.item)kkPmSetState(target,sub,paramId,d.item);markAssessmentInProgressLocally(kkPmCurrentRow.id); kkPmSetStatus('✓ Tersimpan otomatis.','success'); kkPmUpdateSummary();
-  }catch(err){kkPmSetStatus('❌ Gagal menyimpan KK PM: '+(err.message||err),'error');}
+    if(d?.item)kkPmSetState(target,sub,paramId,d.item);markAssessmentInProgressLocally(kkPmCurrentRow.id); kkPmSetStatus('Tersimpan otomatis.','success'); kkPmUpdateSummary();
+  }catch(err){kkPmSetStatus('Gagal menyimpan KK PM: '+(err.message||err),'error');}
 }
 function kkPmScheduleSave(target,sub,paramId){const key=kkPmStateKey(target,sub,paramId);clearTimeout(kkPmSaveTimers.get(key));kkPmSaveTimers.set(key,setTimeout(()=>{kkPmSaveTimers.delete(key);kkPmSaveParameter(target,sub,paramId);},500));}
 function kkPmCollectMeta(target){const out={};document.querySelectorAll(`#kkPmContent [data-pm-meta-target="${CSS.escape(String(target))}"][data-pm-meta]`).forEach(el=>{out[el.dataset.pmMeta]=el.value||'';});return out;}
-function kkPmScheduleMetaSave(target){if(!kkPmTargetsForRow().includes(String(target).toUpperCase()))return;const key=String(target);clearTimeout(kkPmMetaSaveTimers.get(key));kkPmMetaSaveTimers.set(key,setTimeout(async()=>{kkPmMetaSaveTimers.delete(key);const meta=kkPmCollectMeta(target);kkPmMetaMap.set(key,meta);try{await callServerWithRetry('saveKkPmMeta',{opdId:kkPmCurrentRow.id,year:currentYear,target,...meta},3);markAssessmentInProgressLocally(kkPmCurrentRow.id);kkPmSetStatus('✓ Identitas lembar kerja tersimpan.','success');}catch(err){kkPmSetStatus('❌ Gagal menyimpan identitas: '+(err.message||err),'error');}},500));}
+function kkPmScheduleMetaSave(target){if(!kkPmTargetsForRow().includes(String(target).toUpperCase()))return;const key=String(target);clearTimeout(kkPmMetaSaveTimers.get(key));kkPmMetaSaveTimers.set(key,setTimeout(async()=>{kkPmMetaSaveTimers.delete(key);const meta=kkPmCollectMeta(target);kkPmMetaMap.set(key,meta);try{await callServerWithRetry('saveKkPmMeta',{opdId:kkPmCurrentRow.id,year:currentYear,target,...meta},3);markAssessmentInProgressLocally(kkPmCurrentRow.id);kkPmSetStatus('Identitas lembar kerja tersimpan.','success');}catch(err){kkPmSetStatus('Gagal menyimpan identitas: '+(err.message||err),'error');}},500));}
 function kkPmExportCellValue(aoa,rowIndex,col,value,link){if(!link){aoa.push(value);return;} }
 
 async function createKkPmWorkbookForCurrentRow(options={}){
   if(!kkPmCurrentRow)return null;
   const btn=document.getElementById('kkPmSyncWorkbook');
   if(btn)btn.disabled=true;
-  kkPmSetStatus('⏳ Memeriksa master terbaru dan menautkan workbook PM yang sesuai…');
+  kkPmSetStatus('Memeriksa master terbaru dan menautkan workbook PM yang sesuai…');
   try{
     const d=await callServerWithRetry('createKkPmSheets',{opdId:kkPmCurrentRow.id,year:currentYear,opd:kkPmCurrentRow.opd||'OPD'},2);
     kkPmWorkbookData=d?.kkPmData||{};
@@ -5939,12 +6186,12 @@ async function createKkPmWorkbookForCurrentRow(options={}){
     await syncKkComputedValues(kkPmCurrentRow,false);
     render();updateKpisLocal();
     const replaced=d?.syncDisposition==='created';
-    kkPmSetStatus(replaced?'✓ Workbook baru dari master PM terbaru sudah ditautkan. Workbook lama tetap tersimpan untuk pemulihan.':'✓ Workbook PM telah diverifikasi dan masih sesuai master terbaru.','success');
+    kkPmSetStatus(replaced?'Workbook baru dari master PM terbaru sudah ditautkan. Workbook lama tetap tersimpan untuk pemulihan.':'Workbook PM telah diverifikasi dan masih sesuai master terbaru.','success');
     kkPmRenderModal();
     return verified;
   }catch(err){
     kkPmWorkbookNeedsSync=true;kkPmWorkbookSyncReason=err?.message||String(err);
-    kkPmSetStatus('❌ Sinkronisasi belum berhasil: '+kkPmWorkbookSyncReason+' Workbook lama tidak dihapus; tautan lama tidak akan dibuka otomatis.','error');
+    kkPmSetStatus(' Sinkronisasi belum berhasil: '+kkPmWorkbookSyncReason+'Workbook lama tidak dihapus; tautan lama tidak akan dibuka otomatis.','error');
     throw err;
   }finally{if(btn)btn.disabled=false;}
 }
@@ -5956,10 +6203,10 @@ async function openLatestKkPmWorkbook(sheetName=''){
   const openBtn=document.getElementById('kkPmOpenWorkbook');
   if(openBtn)openBtn.disabled=true;
   try{
-    kkPmSetStatus('⏳ Memeriksa tautan workbook terbaru di server…');
+    kkPmSetStatus('Memeriksa tautan workbook terbaru di server…');
     let data=await callServerWithRetry('getKkPmSheets',{opdId:kkPmCurrentRow.id,year:currentYear,forceRefresh:true},2);
     if(data?.needsSync){
-      kkPmSetStatus('🔄 '+(data.needsSyncReason||'Workbook belum terbaru')+' Menjalankan sinkronisasi sebelum membuka…');
+      kkPmSetStatus(' '+(data.needsSyncReason||'Workbook belum terbaru')+' Menjalankan sinkronisasi sebelum membuka…');
       await createKkPmWorkbookForCurrentRow();
       data=await callServerWithRetry('getKkPmSheets',{opdId:kkPmCurrentRow.id,year:currentYear,forceRefresh:true},1);
     }
@@ -5975,16 +6222,16 @@ async function openLatestKkPmWorkbook(sheetName=''){
     kkPmWorkbookData=wb;kkPmWorkbookSheets=Array.isArray(data.sheets)?data.sheets:kkPmWorkbookSheets;kkPmWorkbookNeedsSync=false;kkPmWorkbookSyncReason='';
     kkPmCurrentRow.kkPmData={...(kkPmCurrentRow.kkPmData||{}),workbook:wb};
     const idx=rows.findIndex(r=>String(r.id)===String(kkPmCurrentRow.id));if(idx>=0)rows[idx].kkPmData={...(rows[idx].kkPmData||{}),workbook:wb};
-    kkPmSetStatus('✓ Tautan resmi dari server sudah diperiksa. Membuka workbook PM terbaru…','success');kkPmRenderModal();
+    kkPmSetStatus('Tautan resmi dari server sudah diperiksa. Membuka workbook PM terbaru…','success');kkPmRenderModal();
     if(newTab&&!newTab.closed)newTab.location.replace(url);else window.open(url,'_blank','noopener,noreferrer');
   }catch(err){
     if(newTab&&!newTab.closed)newTab.close();
-    kkPmSetStatus('❌ Spreadsheet tidak dibuka karena tautan terbaru belum tervalidasi: '+(err?.message||err)+' Periksa GOOGLE_SHEETS_PM_TEMPLATE_ID, izin Google Drive, semua tab inti, dan formula master. File lama tetap aman.','error');
+    kkPmSetStatus(' Spreadsheet tidak dibuka karena tautan terbaru belum tervalidasi: '+(err?.message||err)+'Periksa GOOGLE_SHEETS_PM_TEMPLATE_ID, izin Google Drive, semua tab inti, dan formula master. File lama tetap aman.','error');
   }finally{kkPmWorkbookOpenBusy=false;if(openBtn)openBtn.disabled=false;}
 }
 async function exportKkPmFullWorkbook(){
-  if(!kkPmCurrentRow)return; kkPmSetStatus('⏳ Menyiapkan export workbook lengkap...');
-  try{const response=await fetch('/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'exportKkPmWorkbook',opdId:kkPmCurrentRow.id,year:currentYear})}); if(!response.ok){const tx=await response.text();throw new Error(tx||`HTTP ${response.status}`);} const blob=await response.blob();const name=`${(kkPmCurrentRow.opd||'OPD').replace(/[\\/:*?"<>|]/g,' ').trim().substring(0,65)||'OPD'}-${currentYear}-KK-PM-SPIP-FULL.xlsx`;const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);kkPmSetStatus('✓ Export workbook lengkap berhasil.','success');}catch(err){kkPmSetStatus('❌ Export workbook lengkap gagal: '+(err.message||err),'error');}
+  if(!kkPmCurrentRow)return; kkPmSetStatus('Menyiapkan export workbook lengkap...');
+  try{const response=await fetch('/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json','X-Kawal-Tab-Session':kawalTabSession()},body:JSON.stringify({action:'exportKkPmWorkbook',opdId:kkPmCurrentRow.id,year:currentYear})}); if(!response.ok){const tx=await response.text();throw new Error(tx||`HTTP ${response.status}`);} const blob=await response.blob();const name=`${(kkPmCurrentRow.opd||'OPD').replace(/[\\/:*?"<>|]/g,' ').trim().substring(0,65)||'OPD'}-${currentYear}-KK-PM-SPIP-FULL.xlsx`;const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);kkPmSetStatus('Export workbook lengkap berhasil.','success');}catch(err){kkPmSetStatus('Export workbook lengkap gagal: '+(err.message||err),'error');}
 }
 async function exportKkPmExcel(){
   if(!kkPmCurrentRow||!kkPmMaster)return kkPmSetStatus('Export Excel tidak tersedia.','error');
@@ -6013,8 +6260,8 @@ async function exportKkPmExcel(){
       });
       const ws=XLSX.utils.aoa_to_sheet(rowsOut);ws['!freeze']={xSplit:0,ySplit:3};ws['!cols']=[{wch:10},{wch:32},{wch:8},{wch:62},{wch:16},{wch:8},{wch:8},{wch:8},{wch:60},{wch:68},{wch:18},{wch:55},{wch:12},{wch:20},{wch:35},{wch:20},{wch:35},{wch:24},{wch:45},{wch:42}];XLSX.utils.book_append_sheet(wb,ws,`KK3.${target.slice(1)} ${target}`);
     });
-    const safe=(kkPmCurrentRow.opd||'OPD').replace(/[\\/:*?"<>|]/g,' ').trim().substring(0,65)||'OPD'; XLSX.writeFile(wb,`${safe}-${currentYear}-KK-PM-SPIP.xlsx`);kkPmSetStatus('✓ Export Excel berhasil: Rekap + KK3.1–KK3.4.','success');
-  }catch(err){kkPmSetStatus('❌ Export gagal: '+(err.message||err),'error');}
+    const safe=(kkPmCurrentRow.opd||'OPD').replace(/[\\/:*?"<>|]/g,' ').trim().substring(0,65)||'OPD'; XLSX.writeFile(wb,`${safe}-${currentYear}-KK-PM-SPIP.xlsx`);kkPmSetStatus('Export Excel berhasil: Rekap + KK3.1–KK3.4.','success');
+  }catch(err){kkPmSetStatus('Export gagal: '+(err.message||err),'error');}
 }
 const KK_PM_BULK_RETRY_STORAGE_KEY='kawal-spip-kkpm-bulk-retry-v1';
 let kkPmBulkRetryMemoryState=null;
@@ -6054,7 +6301,7 @@ function kkPmUpdateBulkRetryButtons(){
   for(const id of ['pemdaPmTemplateRetry','kkPmMasterRetryAndSync']){
     const button=document.getElementById(id);if(!button)continue;
     button.disabled=!pending;
-    button.textContent=state&&pending?`↻ Retry / Lanjutkan Pembaruan (${count}${count==='semua'?' OPD':' tertunda'})`:'↻ Retry / Lanjutkan Pembaruan';
+    button.textContent=state&&pending?`Retry / Lanjutkan Pembaruan (${count}${count==='semua'?'OPD':' tertunda'})`:'Retry / Lanjutkan Pembaruan';
   }
 }
 
@@ -6117,12 +6364,12 @@ async function openKkPmModal(id){
     const results=await Promise.all([ensureKkPmMasterLoaded(true),ensureKkRpjmdMasterLoaded(),loadKkPmData(row),loadKkPmWorkbookData(row),loadKkRpjmdMappings(row),syncKkComputedValues(row,false)]);
     const workbookState=results[3]||{};
     if(workbookState.needsSync||kkPmWorkbookNeedsSync){
-      kkPmSetStatus('⚠️ '+(workbookState.needsSyncReason||kkPmWorkbookSyncReason||'Workbook PM perlu diperbarui dari master terbaru.')+' Tekan “Buka Spreadsheet PM” untuk membuat/menautkan workbook yang sudah tervalidasi. Workbook lama disimpan untuk pemulihan.','error');
+      kkPmSetStatus(' '+(workbookState.needsSyncReason||kkPmWorkbookSyncReason||'Workbook PM perlu diperbarui dari master terbaru.')+' Tekan “Buka Spreadsheet PM” untuk membuat/menautkan workbook yang sudah tervalidasi. Workbook lama disimpan untuk pemulihan.','error');
     }else if(kkPmMaster?.liveSourceStatus?.live===true){
-      kkPmSetStatus('✓ Data KK PM siap; master live berhasil diperbarui dari Google Sheets. Sheet dan target ditampilkan sesuai OPD.','success');
+      kkPmSetStatus('Data KK PM siap; master live berhasil diperbarui dari Google Sheets. Sheet dan target ditampilkan sesuai OPD.','success');
     }else{
       const detail=String(kkPmMaster?.liveSourceStatus?.message||'Google Sheets master belum mengembalikan data live.');
-      kkPmSetStatus(`⚠️ Data KK PM ditampilkan dari snapshot lokal karena refresh master live gagal. Jangan gunakan sebagai konfirmasi bahwa master terbaru sudah tersinkron. Detail: ${detail}`,'error');
+      kkPmSetStatus(`Data KK PM ditampilkan dari snapshot lokal karena refresh master live gagal. Jangan gunakan sebagai konfirmasi bahwa master terbaru sudah tersinkron. Detail: ${detail}`,'error');
     }
     kkPmRenderModal();
   }catch(err){kkPmSetStatus('Gagal memuat KK PM SPIP: '+(err.message||err),'error');kkPmRenderModal();}
@@ -6227,10 +6474,10 @@ function renderLheEvidenceList(files=[]){
   const arr=Array.isArray(files)?files:[];
   if(!arr.length){root.innerHTML='<div class="sheet-link-card">Belum ada bukti dukung untuk butir ini.</div>';return;}
   root.innerHTML=arr.map(f=>{
-    const workflow=f.uploadId?`<button type="button" class="evidence-workflow-btn" data-opd-id="${sheetLinksEsc(lheUi.opdId)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Bukti LHE')}">🛡️ Alur Verifikasi</button>`:'';const preview=f.uploadId?`<button type="button" class="evidence-preview-btn" data-opd-id="${sheetLinksEsc(lheUi.opdId)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Bukti LHE')}" data-file-type="${sheetLinksEsc(f.fileType||'application/octet-stream')}">👁 Pratinjau</button>`:'';
+    const workflow=f.uploadId?`<button type="button" class="evidence-workflow-btn" data-opd-id="${sheetLinksEsc(lheUi.opdId)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Bukti LHE')}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Alur Verifikasi</button>`:'';const preview=f.uploadId?`<button type="button" class="evidence-preview-btn" data-opd-id="${sheetLinksEsc(lheUi.opdId)}" data-upload-id="${sheetLinksEsc(f.uploadId)}" data-file-name="${sheetLinksEsc(f.fileName||'Bukti LHE')}" data-file-type="${sheetLinksEsc(f.fileType||'application/octet-stream')}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-eye"/></svg> Pratinjau</button>`:'';
     const retry=driveRetryButton(f,{type:'lhe',opdId:lheUi.opdId,followupId:lheUi.selectedFollowupId});
     const del=currentUser?.role==='bpkp'?'':`<button type="button" class="lhe-evidence-delete" data-upload-id="${sheetLinksEsc(f.uploadId)}">Hapus</button>`;
-    return `<div class="rtp-file-item"><div><div class="rtp-file-name">📎 ${sheetLinksEsc(f.fileName||'Bukti dukung')}</div><div class="rtp-file-meta">${sheetLinksEsc(f.syncStatus||'tersimpan')}${f.uploadedAt?' · '+sheetLinksEsc(f.uploadedAt):''}${f.syncError?' · '+sheetLinksEsc(f.syncError):''}</div></div><div class="rtp-file-actions">${preview}${workflow}${retry}${del}</div></div>`;
+    return `<div class="rtp-file-item"><div><div class="rtp-file-name"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clip"/></svg> ${sheetLinksEsc(f.fileName||'Bukti dukung')}</div><div class="rtp-file-meta">${sheetLinksEsc(f.syncStatus||'tersimpan')}${f.uploadedAt?' · '+sheetLinksEsc(f.uploadedAt):''}${f.syncError?' · '+sheetLinksEsc(f.syncError):''}</div></div><div class="rtp-file-actions">${preview}${workflow}${retry}${del}</div></div>`;
   }).join('');
 }
 function renderLheFollowupList(){
@@ -6241,8 +6488,8 @@ function renderLheFollowupList(){
   root.innerHTML=items.map(item=>{
     const evidence=Array.isArray(item.evidence)?item.evidence:[];
     const active=String(item.id)===String(lheUi.selectedFollowupId);
-    const deleteBtn=lheCanDelete()?`<button type="button" class="lhe-delete-followup" data-id="${sheetLinksEsc(item.id)}">🗑 Hapus Butir</button>`:'';
-    const openLabel=lheCanEdit()?'✏️ Buka / Edit':'👁 Lihat';
+    const deleteBtn=lheCanDelete()?`<button type="button" class="lhe-delete-followup" data-id="${sheetLinksEsc(item.id)}"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg> Hapus Butir</button>`:'';
+    const openLabel=lheCanEdit()?'Buka / Edit':' Lihat';
     return `<article class="lhe-followup-card" style="${active?'border-color:#2563eb;background:#eff6ff;':''}">
       <h5>${sheetLinksEsc(item.recommendation_ref||'Tanpa Ref.')} · ${sheetLinksEsc(item.recommendation||'Rekomendasi belum diisi')}</h5>
       <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px;"><span class="badge">Tahun TL ${sheetLinksEsc(item.year||currentYear)}</span><span class="badge">Tahun LHE ${sheetLinksEsc(item.source_year||'—')}</span><span class="badge">${sheetLinksEsc(item.status||'Belum diverifikasi')}</span><span class="badge">Bukti ${evidence.length}</span></div>
@@ -6493,7 +6740,7 @@ const pemdaStatusLabels={
   bpkp:{belum:'Belum diverifikasi',dalam_proses:'Dalam proses BPKP',diterima:'Diterima BPKP',diterima_catatan:'Diterima dengan catatan',dikembalikan:'Dikembalikan BPKP'}
 };
 function pemdaText(value){return escapeHtml(String(value??''));}
-function pemdaStageBadge(stage,status){const s=String(status||'belum');const label=pemdaStatusLabels[stage]?.[s]||s;const cls=['selesai','diterima'].includes(s)?'done':['diterima_catatan','dalam_proses'].includes(s)?'progress':['perlu_perbaikan','dikembalikan'].includes(s)?'returned':'pending';const icon=cls==='done'?'✓':cls==='progress'?'◷':cls==='returned'?'!':'○';return `<span class="pemda-status-badge ${cls}"><i>${icon}</i>${pemdaText(label)}</span>`;}
+function pemdaStageBadge(stage,status){const s=String(status||'belum');const label=pemdaStatusLabels[stage]?.[s]||s;const cls=['selesai','diterima'].includes(s)?'done':['diterima_catatan','dalam_proses'].includes(s)?'progress':['perlu_perbaikan','dikembalikan'].includes(s)?'returned':'pending';const icon=cls==='done'?'':cls==='progress'?'◷':cls==='returned'?'!':'○';return `<span class="pemda-status-badge ${cls}"><i>${icon}</i>${pemdaText(label)}</span>`;}
 function pemdaDate(value){const n=Number(value||0);return n?new Date(n).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short'}):'Belum ada catatan';}
 function pemdaWorkflowSetStatus(message,type=''){const el=document.getElementById('pemdaWorkflowStatus');if(!el)return;el.textContent=message||'';el.className='sheet-links-status'+(type?' '+type:'');el.style.display=message?'block':'none';}
 function pemdaWorkflowCanShowEditor(){return !!(pemdaWorkflowUi.permissions.canPm||pemdaWorkflowUi.permissions.canQa||pemdaWorkflowUi.permissions.canBpkp||currentUser?.role==='admin');}
@@ -6507,7 +6754,7 @@ function renderPemdaWorkflowTable(){
     const sampleDisabled=!pemdaWorkflowUi.permissions.canChooseSample||pemdaWorkflowUi.saving;
     const samplingChanged=draft!==!!r.isSample||reason!==String(r.sampleReason||'');
     const sourceStatus=String(r.sourceAssessmentStatus||'Belum Mengisi');
-    const completeness=`${r.hasWorkbook?'✓ Workbook PM':'○ Workbook PM belum tertaut'} · ${Number(r.pmReportCount||0)} laporan · ${Number(r.evidenceCount||0)} evidence`;
+    const completeness=`${r.hasWorkbook?'Workbook PM':'○ Workbook PM belum tertaut'} · ${Number(r.pmReportCount||0)} laporan · ${Number(r.evidenceCount||0)} evidence`;
     const selectedMark=r.isSample?'<span class="pemda-sample-pill yes">OPD sampel</span>':'<span class="pemda-sample-pill no">Bukan sampel</span>';
     const locked=r.bpkp?.status&&r.bpkp.status!=='belum';
     return `<tr data-pemda-opd="${pemdaText(r.opdId)}" class="${r.isSample?'is-sample':''}">
@@ -6518,7 +6765,7 @@ function renderPemdaWorkflowTable(){
       <td><label class="pemda-sample-toggle"><input type="checkbox" data-pemda-sample="${pemdaText(r.opdId)}" ${draft?'checked':''} ${sampleDisabled?'disabled':''} aria-label="Jadikan ${pemdaText(r.opd)} sampel"><span></span><b>${draft?'Ya':'Tidak'}</b></label>${locked?'<small class="pemda-stage-meta">BPKP sudah memproses</small>':''}</td>
       <td><div class="pemda-sample-reason-wrap"><textarea data-pemda-reason="${pemdaText(r.opdId)}" rows="2" maxlength="1000" placeholder="Dasar pemilihan sampel..." ${sampleDisabled?'disabled':''}>${pemdaText(reason)}</textarea>${samplingChanged&&pemdaWorkflowUi.permissions.canChooseSample?'<small class="pemda-changed-note">Belum tersimpan</small>':''}</div></td>
       <td>${r.isSample?pemdaStageBadge('bpkp',r.bpkp?.status):'<span class="pemda-status-badge not-applicable"><i>—</i>Tidak menjadi sampel</span>'}${r.isSample&&r.bpkp?.updatedAt?`<small class="pemda-stage-meta">${pemdaText(r.bpkp.examiner||r.bpkp.updatedBy)} · ${pemdaText(pemdaDate(r.bpkp.updatedAt))}</small>`:''}${r.isSample&&!r.readyForBpkp&&r.bpkp?.status==='belum'?'<small class="pemda-stage-meta">Menunggu PM dan QA selesai</small>':''}</td>
-      <td><button type="button" class="pemda-row-detail" data-pemda-detail="${pemdaText(r.opdId)}">${pemdaWorkflowCanShowEditor()?'📝 Detail / Verifikasi':'📜 Riwayat'}</button></td>
+      <td><button type="button" class="pemda-row-detail" data-pemda-detail="${pemdaText(r.opdId)}">${pemdaWorkflowCanShowEditor()?' Detail / Verifikasi':' Riwayat'}</button></td>
     </tr>`;
   }).join('');
   renderPemdaWorkflowSummary();
@@ -6555,10 +6802,10 @@ function renderPemdaWorkflowEditor(r){
     const d=r[stage]||{status:'belum',examiner:'',note:'',updatedAt:0};
     const prerequisite=stage==='qa'&&r.pm?.status!=='selesai'?'Verif 1 belum selesai. Asesor OPD harus menandai PM internal selesai.':stage==='bpkp'&&!r.isSample?'OPD belum dipilih sebagai sampel.':stage==='bpkp'&&!r.readyForBpkp?'Verif BPKP terkunci sampai PM internal selesai dan QA diterima.':'';
     return `<section class="pemda-stage-form ${canSave?'editable':'readonly'}"><div class="pemda-stage-form-head"><div><span class="pemda-stage-number">${stage==='pm'?'1':stage==='qa'?'2':'3'}</span><div><h5>${pemdaText(label)}</h5><p>${pemdaText(desc)}</p></div></div>${pemdaStageBadge(stage,d.status)}</div>
-      ${prerequisite?`<div class="pemda-prerequisite">🔒 ${pemdaText(prerequisite)}</div>`:''}
+      ${prerequisite?`<div class="pemda-prerequisite"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-lock"/></svg> ${pemdaText(prerequisite)}</div>`:''}
       <div class="pemda-stage-form-grid"><label>Hasil tahap<select data-pemda-stage-status="${stage}" ${canSave?'':'disabled'}>${pemdaSelectOptions(stage,d.status)}</select></label><label>Nama pemeriksa<input data-pemda-stage-examiner="${stage}" maxlength="100" value="${pemdaText(d.examiner||currentUser?.displayName||currentUser?.username||'')}" ${canSave?'':'readonly'}></label></div>
       <label class="pemda-stage-note-label">Catatan / alasan pengembalian<textarea data-pemda-stage-note="${stage}" maxlength="2000" rows="2" placeholder="Wajib diisi jika perlu perbaikan, dikembalikan, atau diterima dengan catatan" ${canSave?'':'readonly'}>${pemdaText(d.note||'')}</textarea></label>
-      <div class="pemda-stage-form-footer"><small>${d.updatedAt?`Terakhir diubah ${pemdaText(pemdaDate(d.updatedAt))} · ${pemdaText(d.updatedBy||d.examiner||'')}`:'Belum ada catatan tahap ini.'}</small>${canSave?`<button type="button" data-pemda-stage-save="${stage}" class="primary" ${stage==='qa'&&r.pm?.status!=='selesai'||stage==='bpkp'&&!r.readyForBpkp?'disabled':''}>💾 Simpan Verif ${stage==='pm'?'1':stage==='qa'?'2':'3'}</button>`:''}</div>
+      <div class="pemda-stage-form-footer"><small>${d.updatedAt?`Terakhir diubah ${pemdaText(pemdaDate(d.updatedAt))} · ${pemdaText(d.updatedBy||d.examiner||'')}`:'Belum ada catatan tahap ini.'}</small>${canSave?`<button type="button" data-pemda-stage-save="${stage}" class="primary" ${stage==='qa'&&r.pm?.status!=='selesai'||stage==='bpkp'&&!r.readyForBpkp?'disabled':''}><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg> Simpan Verif ${stage==='pm'?'1':stage==='qa'?'2':'3'}</button>`:''}</div>
     </section>`;
   };
   if(perms.canPm)sections.push(makeForm('pm','PM Internal oleh Asesor OPD','Verif 1: periksa dokumen yang diunggah anggota dan kelengkapan pengisian kertas kerja.',true));
@@ -6601,7 +6848,7 @@ async function savePemdaSamplingChanges(){
     const ok=results.filter(x=>x.ok).length,failed=results.filter(x=>!x.ok);
     if(failed.length){pemdaWorkflowSetStatus(`${ok} perubahan tersimpan, ${failed.length} gagal. ${failed.slice(0,3).map(x=>x.opd+': '+x.error).join(' | ')} Data dimuat ulang agar status server tetap menjadi sumber utama.`,'error');await loadPemdaWorkflow(false);}
     else{pemdaWorkflowSetStatus(`${ok} perubahan sampling berhasil disimpan beserta catatan audit.`,'success');await loadPemdaWorkflow(false);}
-  }finally{pemdaWorkflowUi.saving=false;if(btn){btn.disabled=false;btn.textContent='💾 Simpan Pilihan Sampling';}renderPemdaWorkflowTable();}
+  }finally{pemdaWorkflowUi.saving=false;if(btn){btn.disabled=false;setUiLabel(btn,'save','Simpan Pilihan Sampling');}renderPemdaWorkflowTable();}
 }
 function openPemdaWorkflow(){const modal=document.getElementById('pemdaWorkflowModal');if(!modal)return;if(!currentUser){alert('Silakan login terlebih dahulu.');return;}modal.classList.add('active');pemdaWorkflowUi.search='';const search=document.getElementById('pemdaWorkflowSearch');if(search)search.value='';closePemdaWorkflowEditor();loadPemdaWorkflow(true);}
 function closePemdaWorkflow(){document.getElementById('pemdaWorkflowModal')?.classList.remove('active');closePemdaWorkflowEditor();}
@@ -6643,15 +6890,15 @@ function renderPemdaPmDashboard(){
   const createBtn=document.getElementById('pemdaPmWorkbookCreate'),syncBtn=document.getElementById('pemdaPmWorkbookSync'),openBtn=document.getElementById('pemdaPmWorkbookOpen');
   const exists=!!(wb.workbookSpreadsheetId||wb.workbookUrl);if(name)name.textContent=exists?(wb.workbookName||`PEMERINTAH KABUPATEN MAHAKAM ULU - KK PM SPIP - ${currentYear}`):'KK PM SPIP Pemda belum dibuat';
   if(meta)meta.textContent=exists?`Tahun ${currentYear} · Terakhir disimpan ${pemdaDate(wb.updatedAt||0)}${wb.updatedBy?` oleh ${wb.updatedBy}`:''} · workbook Pemda tersendiri`:`Tahun ${currentYear} · Master template tersedia melalui konfigurasi Google Sheets PM pada server.`;
-  if(notice){notice.className='pemda-pm-workbook-notice'+(pemdaPmDash.workbook?.needsSync?' warning':'');notice.textContent=exists?(pemdaPmDash.workbook.needsSync?`⚠️ Workbook saat ini perlu diverifikasi/disinkronkan: ${pemdaPmDash.workbook.needsSyncReason||'revisi master berubah'}. File lama tidak akan dihapus.`:`✅ Workbook aktif tersambung dan telah tervalidasi sebagai master PM_2026 (${Array.isArray(wb.sheets)?wb.sheets.length:liveSheetCountFromState()} sheet). Isian dilakukan pada Google Spreadsheet khusus Pemda; semua tab master dipertahankan dan data workbook OPD tetap terpisah.`):'Belum ada salinan workbook Pemda pada database. Klik “Buat dari Master” untuk membuat workbook mandiri dari template resmi.';}
-  if(createBtn){createBtn.hidden=exists||!canManage;createBtn.disabled=pemdaPmDash.creating;createBtn.textContent=pemdaPmDash.creating?'Membuat...':'＋ Buat dari Master';}
+  if(notice){notice.className='pemda-pm-workbook-notice'+(pemdaPmDash.workbook?.needsSync?' warning':'');notice.textContent=exists?(pemdaPmDash.workbook.needsSync?`Workbook saat ini perlu diverifikasi/disinkronkan: ${pemdaPmDash.workbook.needsSyncReason||'revisi master berubah'}. File lama tidak akan dihapus.`:`Workbook aktif tersambung dan telah tervalidasi sebagai master PM_2026 (${Array.isArray(wb.sheets)?wb.sheets.length:liveSheetCountFromState()} sheet). Isian dilakukan pada Google Spreadsheet khusus Pemda; semua tab master dipertahankan dan data workbook OPD tetap terpisah.`):'Belum ada salinan workbook Pemda pada database. Klik “Buat dari Master” untuk membuat workbook mandiri dari template resmi.';}
+  if(createBtn){createBtn.hidden=exists||!canManage;createBtn.disabled=pemdaPmDash.creating;createBtn.textContent=pemdaPmDash.creating?'Membuat...':'Buat dari Master';}
   if(syncBtn){syncBtn.hidden=!exists||!pemdaPmDash.workbook?.needsSync||!canManage;syncBtn.disabled=pemdaPmDash.creating;}
   if(openBtn){openBtn.hidden=!exists||!!pemdaPmDash.workbook?.needsSync;openBtn.disabled=pemdaPmDash.creating;}
   const liveSheets=Array.isArray(pemdaPmDash.sheets)?pemdaPmDash.sheets:[];const fallback=Array.isArray(pemdaPmDash.manifest)?pemdaPmDash.manifest:[];const masterSheets=Array.isArray(pemdaPmDash.masterSheets)?pemdaPmDash.masterSheets:[];const liveByName=new Map(liveSheets.map(x=>[String(x.title||x.sheetName||'').trim().replace(/\s+/g,' ').toLocaleUpperCase('en-US'),x]));
   const masterInventory=masterSheets.length?masterSheets:(pemdaPmDash.workbook?.needsSync&&fallback.length?fallback:[]);
   const sheetRows=masterInventory.length?masterInventory.map((x,i)=>{const sheetName=x.title||x.sheetName||`Sheet ${i+1}`;const current=liveByName.get(String(sheetName).trim().replace(/\s+/g,' ').toLocaleUpperCase('en-US'));const linked=Boolean(current&&exists&&!pemdaPmDash.workbook?.needsSync);return{sheetName,sheetId:current?.sheetId??x.sheetId,order:Number(x.index??x.order??i)+1,rowCount:Number(current?.rowCount??x.rowCount??x.dimension??0),columnCount:Number(current?.columnCount??x.columnCount??0),live:linked,sourceMaster:true};}):liveSheets.map((x,i)=>({sheetName:x.title||x.sheetName||`Sheet ${i+1}`,sheetId:x.sheetId,order:Number(x.index??i)+1,rowCount:x.rowCount,columnCount:x.columnCount,live:true,sourceMaster:false}));
   const list=document.getElementById('pemdaPmSheetList'),count=document.getElementById('pemdaPmSheetCount');if(count){const n=masterSheets.length|| (pemdaPmDash.workbook?.needsSync?fallback.length:liveSheets.length);count.textContent=masterSheets.length?`${n} sheet pada ID master aktif${pemdaPmDash.workbook?.needsSync?' · workbook perlu sinkronisasi':' · inventaris master terbaca'}`:`${n} sheet ${liveSheets.length?'terbaca dari workbook tertaut':'dari manifest lokal; master aktif belum terverifikasi'}`;}
-  if(list)list.innerHTML=sheetRows.length?sheetRows.map(x=>`<button type="button" class="pemda-pm-sheet-card ${x.live?'available':'preview'}" data-pemda-pm-sheet="${escapeHtml(String(x.sheetName))}" ${x.live?'':'disabled'}><span class="pemda-pm-sheet-order">${x.order}</span><span class="pemda-pm-sheet-text"><b>${escapeHtml(x.sheetName)}</b><small>${x.live?`${Number(x.rowCount||0).toLocaleString('id-ID')} baris · ${Number(x.columnCount||0)} kolom · workbook aktif`:x.sourceMaster?`${Number(x.rowCount||0).toLocaleString('id-ID')} baris · master aktif · pratinjau sampai sinkronisasi selesai`:'Struktur lokal; belum terkonfirmasi dari Google Sheets aktif'}</small></span><span class="pemda-pm-sheet-action">${x.live?'Buka ↗':'Pratinjau'}</span></button>`).join(''):'<div class="pemda-pm-empty">Inventaris master belum dapat dimuat. Periksa ID Google Sheets aktif dan izin OAuth.</div>';
+  if(list)list.innerHTML=sheetRows.length?sheetRows.map(x=>`<button type="button" class="pemda-pm-sheet-card ${x.live?'available':'preview'}" data-pemda-pm-sheet="${escapeHtml(String(x.sheetName))}" ${x.live?'':'disabled'}><span class="pemda-pm-sheet-order">${x.order}</span><span class="pemda-pm-sheet-text"><b>${escapeHtml(x.sheetName)}</b><small>${x.live?`${Number(x.rowCount||0).toLocaleString('id-ID')} baris · ${Number(x.columnCount||0)} kolom · workbook aktif`:x.sourceMaster?`${Number(x.rowCount||0).toLocaleString('id-ID')} baris · master aktif · pratinjau sampai sinkronisasi selesai`:'Struktur lokal; belum terkonfirmasi dari Google Sheets aktif'}</small></span><span class="pemda-pm-sheet-action">${x.live?'Buka ':'Pratinjau'}</span></button>`).join(''):'<div class="pemda-pm-empty">Inventaris master belum dapat dimuat. Periksa ID Google Sheets aktif dan izin OAuth.</div>';
   const tbody=document.getElementById('pemdaPmSamplingBody');if(!tbody)return;
   if(!samples.length){tbody.innerHTML=`<tr><td colspan="11" class="pemda-pm-empty">Belum ada OPD sampling yang tersimpan untuk tahun ${escapeHtml(String(currentYear))}. Buka “KK Pemda & Sampling”, pilih OPD, isi dasar pemilihan, lalu simpan. Daftar ini akan terisi otomatis.</td></tr>`;return;}
   tbody.innerHTML=samples.map((r,i)=>{const sc=r.scores||{};return `<tr><td>${i+1}</td><td><b>${escapeHtml(r.opd||'OPD')}</b><small>${escapeHtml(r.sampleReason||'Dasar sampling belum tercatat')}</small><span class="pemda-pm-source-status">${escapeHtml(r.sourceAssessmentStatus||'Belum Mengisi')} · ${r.hasWorkbook?'Workbook PM terhubung':'Workbook PM belum terhubung'} · ${Number(r.pmReportCount||0)} laporan · ${Number(r.evidenceCount||0)} evidence</span></td><td>${pemdaPmScoreCell(sc.nilaiStrukturProses)}</td><td>${pemdaPmScoreCell(sc.nilaiMaturitas)}</td><td>${pemdaPmScoreCell(sc.mri)}</td><td>${pemdaPmScoreCell(sc.iepk)}</td><td>${pemdaPmScoreCell(sc.nilaiKapabilitasApip)}</td><td><span class="pemda-pm-stage ${pemdaPmStageClass(r.pm?.status)}">${escapeHtml(pemdaPmStatusLabel('pm',r.pm?.status))}</span></td><td><span class="pemda-pm-stage ${pemdaPmStageClass(r.qa?.status)}">${escapeHtml(pemdaPmStatusLabel('qa',r.qa?.status))}</span></td><td><span class="pemda-pm-stage ${r.isSample?pemdaPmStageClass(r.bpkp?.status):'pending'}">${escapeHtml(pemdaPmStatusLabel('bpkp',r.bpkp?.status))}</span></td><td><button type="button" class="pemda-pm-detail-btn" data-pemda-pm-detail="${escapeHtml(r.opdId)}">Detail / Verifikasi</button></td></tr>`;}).join('');
@@ -6799,7 +7046,7 @@ async function loadPemdaPmTemplateConfig(forceRefresh=false){
     if(result.masterValidationError)pemdaPmTemplateStatus(`Diagnostik master ${result.spreadsheetId||''}: ${result.masterValidationError}`,'error');
     if(updated)updated.textContent=result.updatedAt?` · Diperbarui ${new Date(result.updatedAt).toLocaleString('id-ID')}${result.updatedBy?' oleh '+result.updatedBy:''}`:'';
     const bulk=document.getElementById('pemdaPmTemplateRefreshAll');if(bulk)bulk.hidden=!['admin','irban'].includes(role);
-    const save=document.getElementById('pemdaPmTemplateUpdate');if(save)save.textContent='✓ Validasi ID & Perbarui Semua Workbook';
+    const save=document.getElementById('pemdaPmTemplateUpdate');if(save)setUiLabel(save,'check','Validasi ID & Perbarui Semua Workbook');
     return result;
   }catch(err){const state=document.getElementById('pemdaPmTemplateValidationState');if(state){state.textContent='Gagal memuat konfigurasi';state.className='pemda-pm-template-state warning';}pemdaPmTemplateStatus('Gagal memuat konfigurasi master: '+(err.message||err),'error');return null;}
 }
@@ -7195,5 +7442,6 @@ document.addEventListener('click',e=>{if(e.target===document.getElementById('pem
       lastCount=count;
     }
   };
-  update();setInterval(update,1200);
+  updateUploadActivity=update;
+  update();
 })();

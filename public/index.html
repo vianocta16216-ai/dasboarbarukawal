@@ -1,98 +1,69 @@
-
-
-
-
-
-
-
-
-
-
-
 <!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KAWAL SPIP - Dashboard Lengkap</title>
+<title>Kawal SPIP · Kabupaten Mahakam Ulu</title>
 <link rel="icon" type="image/png" href="/favicon.png">
-<link rel="stylesheet" href="/style.css?v=20261104-cloudflare-performance-qa-v1">
+<link rel="stylesheet" href="/style.css?v=20261222.1">
 
-<!-- Perbaikan khusus ikon SVG mata Reset Password. Tidak mengubah fitur lain. -->
-<style id="reset-password-eye-only-fix">
-#accountResetPasswordModal .password-visibility-wrap {
-  position: relative;
-  display: block;
-}
-#accountResetPasswordModal .password-visibility-wrap > input {
-  padding-right: 54px !important;
-}
-#accountResetPasswordModal button.password-visibility-toggle {
-  position: absolute !important;
-  top: calc(50% - 3px) !important;
-  right: 8px !important;
-  transform: translateY(-50%) !important;
-  width: 36px !important;
-  height: 34px !important;
-  min-width: 36px !important;
-  min-height: 34px !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  display: inline-flex !important;
-  justify-content: center !important;
-  align-items: center !important;
-  border-radius: 9px !important;
-  border: 1px solid #dbeafe !important;
-  background: #eff6ff !important;
-  color: #334155 !important;
-  box-shadow: none !important;
-  filter: none !important;
-  opacity: 1 !important;
-  visibility: visible !important;
-  cursor: pointer;
-  z-index: 2;
-}
-#accountResetPasswordModal button.password-visibility-toggle .password-visibility-svg,
-#accountResetPasswordModal button.password-visibility-toggle .password-visibility-svg path,
-#accountResetPasswordModal button.password-visibility-toggle .password-visibility-svg circle {
-  stroke: #334155 !important;
-  fill: none !important;
-  opacity: 1 !important;
-  visibility: visible !important;
-}
-#accountResetPasswordModal button.password-visibility-toggle .password-visibility-svg {
-  display: block !important;
-  width: 21px !important;
-  height: 21px !important;
-  min-width: 21px !important;
-  flex: 0 0 21px !important;
-  stroke-width: 2 !important;
-}
-#accountResetPasswordModal button.password-visibility-toggle:hover,
-#accountResetPasswordModal button.password-visibility-toggle:focus-visible {
-  background: #dbeafe !important;
-  border-color: #93c5fd !important;
-  outline: 2px solid transparent !important;
-  box-shadow: 0 0 0 3px rgba(59,130,246,.16) !important;
-  transform: translateY(-50%) !important;
-}
-#accountResetPasswordModal button.password-visibility-toggle:hover .password-visibility-svg,
-#accountResetPasswordModal button.password-visibility-toggle:hover .password-visibility-svg path,
-#accountResetPasswordModal button.password-visibility-toggle:hover .password-visibility-svg circle,
-#accountResetPasswordModal button.password-visibility-toggle:focus-visible .password-visibility-svg,
-#accountResetPasswordModal button.password-visibility-toggle:focus-visible .password-visibility-svg path,
-#accountResetPasswordModal button.password-visibility-toggle:focus-visible .password-visibility-svg circle {
-  stroke: #1d4ed8 !important;
-}
-</style>
-
-<!-- Grafik Chart.js hanya diunduh saat grafik dibuka, bukan saat login. -->
-<!-- XLSX/JSZip disajikan dari Cloudflare Pages sendiri agar lebih cepat dan stabil. -->
-<!-- Excel libraries load from local Pages assets only when exporting. -->
-
-<link rel="stylesheet" href="/preview-layout.css?v=2"><link rel="stylesheet" href="/setda.css?v=20261106-merge-r1">
+<link rel="stylesheet" href="/preview-layout.css?v=2">
+<link rel="stylesheet" href="/setda.css?v=20261106-merge-r1">
+<link rel="stylesheet" href="/dashboard.css?v=20261222.1">
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="icon-library" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="ki-home" viewBox="0 0 24 24"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></symbol>
+  <symbol id="ki-chart" viewBox="0 0 24 24"><path d="M4 3v17h17M8 15v-4m5 4V6m5 9V9"/></symbol>
+  <symbol id="ki-trend" viewBox="0 0 24 24"><path d="M3 17l7-7 4 4 7-8m-6 0h6v6"/></symbol>
+  <symbol id="ki-office" viewBox="0 0 24 24"><path d="M4 21V3h11v18M15 9h5v12M2 21h20M8 7h3M8 11h3M8 15h3M9 21v-2"/></symbol>
+  <symbol id="ki-users" viewBox="0 0 24 24"><path d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7m2 4q4 1 4 6"/></symbol>
+  <symbol id="ki-book" viewBox="0 0 24 24"><path d="M4 19V5q0-2 3-2h13v14H7a2 2 0 1 0 0 4h13M18 17v4M9 7h7m-7 4h4"/></symbol>
+  <symbol id="ki-gov" viewBox="0 0 24 24"><path d="M2 9l10-6 10 6H2zm3 3v6m5-6v6m4-6v6m5-6v6M2 21h20"/></symbol>
+  <symbol id="ki-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></symbol>
+  <symbol id="ki-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="ki-refresh" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 15.5-5.3L21 9M21 3v6h-6m6 4a9 9 0 0 1-15.5 5.3L3 15m0 6v-6h6"/></symbol>
+  <symbol id="ki-edit" viewBox="0 0 24 24"><path d="M4 15L16 3a2.1 2.1 0 0 1 3 0l2 2a2.1 2.1 0 0 1 0 3L9 20l-6 1zm10-10 5 5m-6 11h8"/></symbol>
+  <symbol id="ki-check" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6"/></symbol>
+  <symbol id="ki-shield" viewBox="0 0 24 24"><path d="M12 2L4 5v6q0 7 8 11 8-4 8-11V5zM8.5 12l2.4 2.4 4.8-5"/></symbol>
+  <symbol id="ki-save" viewBox="0 0 24 24"><path d="M4 3h13l4 4v14H3V3zM8 3v6h8V3M8 21v-8h8v8"/></symbol>
+  <symbol id="ki-external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14m0-9H4v15h15v-6"/></symbol>
+  <symbol id="ki-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></symbol>
+  <symbol id="ki-download" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+  <symbol id="ki-settings" viewBox="0 0 24 24"><path d="M4 7h7m4 0h5M4 17h3m4 0h9M15 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></symbol>
+  <symbol id="ki-unlock" viewBox="0 0 24 24"><path d="M4 10h16v11H4zM8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
+  <symbol id="ki-note" viewBox="0 0 24 24"><path d="M14 4H4v16h16V10M9 15l1-4 9-9 3 3-9 9z"/></symbol>
+  <symbol id="ki-library" viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 5l6 14"/></symbol>
+  <symbol id="ki-target" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 8-8m-3-1v4h4"/></symbol>
+  <symbol id="ki-folder" viewBox="0 0 24 24"><path d="M2 7V5h7l3 3h10v11H2zM2 11h20"/></symbol>
+  <symbol id="ki-calendar" viewBox="0 0 24 24"><path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 14h1m5 0h1m-7 3h1"/></symbol>
+  <symbol id="ki-alert" viewBox="0 0 24 24"><path d="M10.4 4a1.8 1.8 0 0 1 3.2 0l8 14a1.6 1.6 0 0 1-1.6 2.4H4A1.6 1.6 0 0 1 2.4 18zM12 9v4m0 3v.1"/></symbol>
+  <symbol id="ki-file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h5"/></symbol>
+  <symbol id="ki-clip" viewBox="0 0 24 24"><path d="M20 11L10 21a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L8 19a2 2 0 0 1-3-3l10-10"/></symbol>
+  <symbol id="ki-clipboard" viewBox="0 0 24 24"><path d="M8 5H4v16h16V5h-4M8 3h8v4H8zM8 12h8m-8 4h6"/></symbol>
+  <symbol id="ki-receipt" viewBox="0 0 24 24"><path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM9 8h6m-6 4h6m-6 4h3"/></symbol>
+  <symbol id="ki-compass" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-2 6-6 2 2-6z"/></symbol>
+  <symbol id="ki-tools" viewBox="0 0 24 24"><path d="M14 6a5 5 0 0 0-3 6L3 19l2 2 8-7a5 5 0 0 0 7-7l-4 4-3-3 4-4z"/></symbol>
+  <symbol id="ki-message" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM8 9h8m-8 4h5"/></symbol>
+  <symbol id="ki-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6"/></symbol>
+  <symbol id="ki-eye" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0"/></symbol>
+  <symbol id="ki-lock" viewBox="0 0 24 24"><path d="M4 10h16v11H4zM8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></symbol>
+  <symbol id="ki-back" viewBox="0 0 24 24"><path d="M10 5l-7 7 7 7M3 12h13q5 0 5 6"/></symbol>
+  <symbol id="ki-logout" viewBox="0 0 24 24"><path d="M10 4H4v16h6m5-13 5 5-5 5M9 12h11"/></symbol>
+  <symbol id="ki-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="ki-stack" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="ki-history" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11A9 9 0 1 1 5 18M12 7v5l4 2"/></symbol>
+  <symbol id="ki-bar" viewBox="0 0 24 24"><path d="M4 20V9h3v11zm7 0V4h3v16zm7 0V7h3v13z"/></symbol>
+  <symbol id="ki-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+  <symbol id="ki-progress" viewBox="0 0 24 24"><path d="M3 16a10 10 0 1 1 18 0M12 15l4-6m-9 9h10"/></symbol>
+  <symbol id="ki-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/></symbol>
+  <symbol id="ki-clock" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"/></symbol>
+  <symbol id="ki-cloud" viewBox="0 0 24 24"><path d="M6 18a4 4 0 0 1 0-8 6 6 0 0 1 12 0 4 4 0 0 1 0 8zM9 13l2 2 4-4"/></symbol>
+  <symbol id="ki-offline" viewBox="0 0 24 24"><path d="M2 2l20 20M4 10a4 4 0 0 0 2 8h9m5-1a4 4 0 0 0-2-7 6 6 0 0 0-9-5"/></symbol>
+  <symbol id="ki-info" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 8v.2"/></symbol>
+</defs>
+</svg>
 
 <!-- Loading Overlay -->
 <div id="loadingOverlay">
@@ -112,67 +83,60 @@
   </div>
 </div>
 
-<!-- Topbar -->
-<div class="topbar">
-  <div style="display:flex; align-items:center; gap:16px;">
-    <div><h1>📊 KAWAL SPIP</h1><p class="sub">Pemantauan maturitas SPIP Terintegrasi Seluruh OPD · Kabupaten Mahakam Ulu</p></div>
+<header class="topbar">
+  <div class="app-brand">
+    <img src="/favicon.png" width="48" height="48" alt=""/>
+    <div><h1>KAWAL SPIP</h1><p class="sub">Inspektorat Kabupaten Mahakam Ulu</p></div>
   </div>
-  <div class="actions">
-    <button id="btnDashboardNav" class="nav-btn light" style="display: none;">📈 Dashboard</button>
-    <button id="btnOpdListNav" class="nav-btn">🏢 Daftar OPD</button>
-    <button id="btnAccountManagementNav" class="nav-btn" style="display:none;">👥 Manajemen Akun</button>
-    <button id="btnSetdaPartsNav" class="nav-btn light" type="button" style="display:none;">Sekretariat Daerah · 9 Bagian</button>
-    <button id="btnPemdaPmKk" class="nav-btn light" type="button" style="display:none;">📘 KK PM SPIP Pemda</button>
-    <button id="btnPemdaWorkflow" class="nav-btn light" type="button" style="display:none;">🏛️ KK Pemda &amp; Sampling</button>
-    
-    <label style="color:#ffffff; font-size:14px; display:flex; align-items:center; gap:8px; background:rgba(255,255,255,0.1); padding:8px 12px; border-radius:10px;">
-      <span>Tahun:</span>
-      <select id="yearSelect" style="background:#ffffff; border:none; padding:8px; border-radius:6px; font-size:14px; color:#0f172a;"></select>
-      <button id="btnDeleteYear" title="Hapus Tahun" style="background:rgba(220,38,38,0.3); color:#ffffff; padding:8px; border-radius:6px; display:none;">🗑️</button>
-    </label>
-    <button id="btnAddYear" style="background:rgba(37,99,235,0.7); color:#ffffff; display:none;">➕ Tambah Tahun</button>
-    <button id="btnAdd" class="primary" style="display: none;">＋ Tambah OPD</button>
-    <button id="btnBackup" class="primary" style="background:rgba(255,255,255,0.2); display: none;">🔄 Riwayat Backup</button>
-    <button id="btnClear" class="danger" style="display: none;">🗑️ Kosongkan</button>
-    <span id="currentUserLabel" style="display:none;color:#fff;font-size:12px;padding:6px 9px;background:rgba(255,255,255,.13);border-radius:8px;max-width:220px;"></span>
-    <button id="btnLogout" type="button" class="nav-btn light" style="display:none;">Keluar</button>
+  <div class="account-tools">
+    <label class="year-picker" for="yearSelect"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-calendar"/></svg><span>Tahun</span><select id="yearSelect"></select></label>
+    <span id="currentUserLabel" style="display:none"></span>
+    <button id="btnLogout" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-logout"/></svg> Keluar</button>
   </div>
-</div>
+</header>
+<nav class="app-nav" aria-label="Menu utama">
+  <button id="btnDashboardNav" type="button" class="nav-btn"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-home"/></svg> Dashboard</button>
+  <button id="btnOpdListNav" type="button" class="nav-btn"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-office"/></svg> Daftar OPD</button>
+  <button id="btnSetdaPartsNav" class="nav-btn" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-users"/></svg> Sekretariat Daerah · 9 Bagian</button>
+  <button id="btnPemdaPmKk" class="nav-btn" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg> KK PM SPIP Pemda</button>
+  <button id="btnPemdaWorkflow" class="nav-btn" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-gov"/></svg> KK Pemda &amp; Sampling</button>
+  <button id="btnAccountManagementNav" type="button" class="nav-btn" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-settings"/></svg> Manajemen Akun</button>
+</nav>
 
 <!-- ===== VIEW: DASHBOARD (KPI) ===== -->
 <div id="dashboardView" class="view-section hidden">
-  <section id="setdaDashboardPanel" class="setda-panel setda-dashboard-box" hidden>
-    <div><strong>Sekretariat Daerah · 9 Bagian</strong><p>Akses daftar operator, status aktivasi, pengisian dan evidence 9 bagian Setda secara terpisah. Tidak mengubah perhitungan 28 OPD induk.</p></div>
-    <button id="setdaDashboardOpen" type="button">Lihat 9 Bagian Setda</button>
-  </section>
   <section class="dashboard-mode-panel" aria-label="Mode penilaian SPIP">
-    <div class="dashboard-mode-heading"><div><strong>Mode Tampilan Penilaian</strong><small>Pisahkan pemantauan mandiri OPD dari nilai resmi tingkat Pemerintah Daerah.</small></div><div class="dashboard-mode-actions"><button id="modeInternalBtn" class="active" type="button">📊 Monitoring Internal</button><button id="modeBpkpBtn" type="button">🏛️ Hasil Resmi BPKP</button><button id="btnBpkpOfficialInput" type="button">✍️ Input Nilai Resmi</button></div></div>
-    <div id="dashboardModeBanner" class="dashboard-mode-banner internal">Menampilkan data berjalan / Self-Assessment per OPD. Nilai mandiri tidak sama dengan nilai final Pemda.</div>
+    <div class="dashboard-mode-heading"><div><h2>Maturitas SPIP Terintegrasi</h2><small>Pemantauan penilaian dan verifikasi seluruh OPD</small></div><div class="dashboard-mode-actions"><button id="modeInternalBtn" class="active" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chart"/></svg> Monitoring Internal</button><button id="modeBpkpBtn" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-gov"/></svg> Hasil Resmi BPKP</button><button id="btnBpkpOfficialInput" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-edit"/></svg> Input Nilai Resmi</button></div></div>
+    <div id="dashboardModeBanner" class="dashboard-mode-banner internal">Nilai mandiri OPD masih berjalan. Nilai resmi Pemda tersedia pada Hasil Resmi BPKP.</div>
     <div class="assessment-progress-wrap"><div class="assessment-progress-title"><strong>Progres Verifikasi OPD</strong><span id="assessmentProgressText">0% · 0 dari 0 OPD selesai verifikasi</span></div><div class="assessment-progress-track"><div id="assessmentProgressBar" style="width:0%"></div></div></div>
   </section>
-  <div class="kpi-grid">
-    <div class="kpi" id="kpi-card-1" onclick="showChart('nilaiStrukturProses')"><div class="kpi-header"><span class="kpi-label">Rata-rata Nilai Struktur dan Proses</span></div><div class="kpi-value" id="kpiStrukturProses">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiStrukturProsesBar" style="width:0%"></div></div><div class="kpi-note" id="kpiStrukturProsesNote">0 OPD terisi</div></div>
-    <div class="kpi" id="kpi-card-2" onclick="showChart('nilaiMaturitas')"><div class="kpi-header"><span class="kpi-label" id="kpiMaturitasLabel">Rata-rata Nilai Maturitas Penyelenggaraan SPIP Terintegrasi</span></div><div class="kpi-value" id="kpiMaturitas">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiMaturitasBar" style="width:0%"></div></div><div class="kpi-note" id="kpiMaturitasNote">0 OPD terisi</div></div>
-    <div class="kpi" id="kpi-card-3" onclick="showChart('rataMRI')"><div class="kpi-header"><span class="kpi-label" id="kpiMRILabel">Rata-rata MRI</span><span class="kpi-icon">📈</span></div><div class="kpi-value" id="kpiMRI">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiMRIBar" style="width:0%"></div></div><div class="kpi-note" id="kpiMRINote">0 OPD terisi</div></div>
-    <div class="kpi" id="kpi-card-4" onclick="showChart('rataIEPK')"><div class="kpi-header"><span class="kpi-label" id="kpiIEPKLabel">Rata-rata IEPK</span><span class="kpi-icon">📈</span></div><div class="kpi-value" id="kpiIEPK">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiIEPKBar" style="width:0%"></div></div><div class="kpi-note" id="kpiIEPKNote">0 OPD terisi</div></div>
-    <div class="kpi" id="kpi-card-5" onclick="showChart('nilaiKapabilitasApip')"><div class="kpi-header"><span class="kpi-label" id="kpiKapabilitasApipLabel">Kapabilitas APIP — Inspektorat (Pemda)</span></div><div class="kpi-value" id="kpiKapabilitasApip">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiKapabilitasApipBar" style="width:0%"></div></div><div class="kpi-note" id="kpiKapabilitasApipNote">0 OPD terisi</div></div>
-    <div class="kpi" id="kpi-card-6" onclick="showChart('qaApip')"><div class="kpi-header"><span class="kpi-label">Penjaminan Kualitas / Quality Assurance APIP</span><span class="kpi-icon">✅</span></div><div class="kpi-value" id="kpiQaApip">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiQaApipBar" style="width:0%"></div></div><div class="kpi-note" id="kpiQaApipNote">0 dokumen evidence · 0 OPD terisi</div></div>
-    <div class="kpi" id="kpi-card-7" onclick="showChart('statusSelesai')"><div class="kpi-header"><span class="kpi-label">OPD Selesai (Status)</span></div><div class="kpi-value" id="kpiStatusSelesai">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiStatusSelesaiBar" style="width:0%"></div></div><div class="kpi-note" id="kpiStatusSelesaiNote">0 dari 0 OPD</div></div>
-    <div class="kpi" id="kpi-card-8" onclick="showChart('rtpSelesai')"><div class="kpi-header"><span class="kpi-label">RTP Selesai</span></div><div class="kpi-value" id="kpiRtpSelesai">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiRtpSelesaiBar" style="width:0%"></div></div><div class="kpi-note" id="kpiRtpSelesaiNote">0 dari 0 OPD</div></div>
-    <div class="kpi" id="kpi-card-9" onclick="showChart('evidenceRtp')"><div class="kpi-header"><span class="kpi-label">Evidence RTP Terisi</span></div><div class="kpi-value" id="kpiEvidenceRtp">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiEvidenceRtpBar" style="width:0%"></div></div><div class="kpi-note" id="kpiEvidenceRtpNote">0 dari 0 OPD</div></div>
-    <div class="kpi" id="kpi-card-10" onclick="showChart('verifikasiDokumen')"><div class="kpi-header"><span class="kpi-label">Persentase Verifikasi Dokumen</span><span class="kpi-icon">🛡️</span></div><div class="kpi-value" id="kpiVerifikasiDokumen">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiVerifikasiDokumenBar" style="width:0%"></div></div><div class="kpi-note" id="kpiVerifikasiDokumenNote">0 dari 0 dokumen</div></div>
+  <div class="kpi-grid" aria-label="Indikator kinerja">
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-1" onclick="showChart('nilaiStrukturProses')"><div class="kpi-header"><span class="kpi-label">Rata-rata Nilai Struktur dan Proses</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-stack"/></svg></span></div><div class="kpi-value" id="kpiStrukturProses">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiStrukturProsesBar" style="width:0%"></div></div><div class="kpi-note" id="kpiStrukturProsesNote">0 OPD terisi</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-2" onclick="showChart('nilaiMaturitas')"><div class="kpi-header"><span class="kpi-label" id="kpiMaturitasLabel">Rata-rata Nilai Maturitas Penyelenggaraan SPIP Terintegrasi</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-progress"/></svg></span></div><div class="kpi-value" id="kpiMaturitas">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiMaturitasBar" style="width:0%"></div></div><div class="kpi-note" id="kpiMaturitasNote">0 OPD terisi</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-3" onclick="showChart('rataMRI')"><div class="kpi-header"><span class="kpi-label" id="kpiMRILabel">Rata-rata MRI</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trend"/></svg></span></div><div class="kpi-value" id="kpiMRI">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiMRIBar" style="width:0%"></div></div><div class="kpi-note" id="kpiMRINote">0 OPD terisi</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-4" onclick="showChart('rataIEPK')"><div class="kpi-header"><span class="kpi-label" id="kpiIEPKLabel">Rata-rata IEPK</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-target"/></svg></span></div><div class="kpi-value" id="kpiIEPK">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiIEPKBar" style="width:0%"></div></div><div class="kpi-note" id="kpiIEPKNote">0 OPD terisi</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-5" onclick="showChart('nilaiKapabilitasApip')"><div class="kpi-header"><span class="kpi-label" id="kpiKapabilitasApipLabel">Kapabilitas APIP — Inspektorat (Pemda)</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg></span></div><div class="kpi-value" id="kpiKapabilitasApip">0.00</div><div class="kpi-bar"><div class="kpi-fill" id="kpiKapabilitasApipBar" style="width:0%"></div></div><div class="kpi-note" id="kpiKapabilitasApipNote">0 OPD terisi</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-6" onclick="showChart('qaApip')"><div class="kpi-header"><span class="kpi-label">Penjaminan Kualitas / Quality Assurance APIP</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clipboard"/></svg></span></div><div class="kpi-value" id="kpiQaApip">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiQaApipBar" style="width:0%"></div></div><div class="kpi-note" id="kpiQaApipNote">0 dokumen evidence · 0 OPD terisi</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-7" onclick="showChart('statusSelesai')"><div class="kpi-header"><span class="kpi-label">OPD Selesai (Status)</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-office"/></svg></span></div><div class="kpi-value" id="kpiStatusSelesai">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiStatusSelesaiBar" style="width:0%"></div></div><div class="kpi-note" id="kpiStatusSelesaiNote">0 dari 0 OPD</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-8" onclick="showChart('rtpSelesai')"><div class="kpi-header"><span class="kpi-label">RTP Selesai</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg></span></div><div class="kpi-value" id="kpiRtpSelesai">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiRtpSelesaiBar" style="width:0%"></div></div><div class="kpi-note" id="kpiRtpSelesaiNote">0 dari 0 OPD</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-9" onclick="showChart('evidenceRtp')"><div class="kpi-header"><span class="kpi-label">Evidence RTP Terisi</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-folder"/></svg></span></div><div class="kpi-value" id="kpiEvidenceRtp">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiEvidenceRtpBar" style="width:0%"></div></div><div class="kpi-note" id="kpiEvidenceRtpNote">0 dari 0 OPD</div></div>
+    <div class="kpi" role="button" tabindex="0" aria-haspopup="dialog" id="kpi-card-10" onclick="showChart('verifikasiDokumen')"><div class="kpi-header"><span class="kpi-label">Persentase Verifikasi Dokumen</span><span class="kpi-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-file"/></svg></span></div><div class="kpi-value" id="kpiVerifikasiDokumen">0%</div><div class="kpi-bar"><div class="kpi-fill" id="kpiVerifikasiDokumenBar" style="width:0%"></div></div><div class="kpi-note" id="kpiVerifikasiDokumenNote">0 dari 0 dokumen</div></div>
   </div>
+  <section id="setdaDashboardPanel" class="setda-panel setda-dashboard-box" hidden>
+    <div><strong>Sekretariat Daerah · 9 Bagian</strong><p>Pantau aktivasi akun, pengisian kertas kerja, dan evidence setiap bagian Setda.</p></div>
+    <button id="setdaDashboardOpen" type="button">Lihat kompilasi <svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-arrow"/></svg></button>
+  </section>
 </div>
 
 <!-- ===== KERTAS KERJA PEMDA MAHAKAM ULU & VERIFIKASI BERJENJANG ===== -->
 <div class="sheet-links-overlay" id="pemdaWorkflowModal" role="dialog" aria-modal="true" aria-labelledby="pemdaWorkflowTitle">
   <div class="sheet-links-modal pemda-workflow-modal">
-    <div class="sheet-links-header"><div><h3 id="pemdaWorkflowTitle">🏛️ Kertas Kerja Pemerintah Kabupaten Mahakam Ulu</h3><div class="pemda-workflow-subtitle">PM internal OPD → QA Auditor/PPUPD → Verifikasi BPKP untuk OPD sampel</div></div><button class="sheet-links-close" id="pemdaWorkflowClose" aria-label="Tutup">&times;</button></div>
+    <div class="sheet-links-header"><div><h3 id="pemdaWorkflowTitle"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-gov"/></svg> Kertas Kerja Pemerintah Kabupaten Mahakam Ulu</h3><div class="pemda-workflow-subtitle">PM internal OPD → QA Auditor/PPUPD → Verifikasi BPKP untuk OPD sampel</div></div><button class="sheet-links-close" id="pemdaWorkflowClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button></div>
     <div class="sheet-links-body">
       <div class="sheet-links-info"><b>Urutan verifikasi:</b> <span class="pemda-step-inline"><i>1</i> Asesor OPD — PM internal atas dokumen yang diunggah dan pengisian kertas kerja</span> <span class="pemda-step-arrow">→</span> <span class="pemda-step-inline"><i>2</i> Auditor / PPUPD — QA</span> <span class="pemda-step-arrow">→</span> <span class="pemda-step-inline"><i>3</i> BPKP — evaluasi atas PM Pemda pada OPD yang dipilih sebagai sampel</span>. Tahap lanjutan terkunci hingga tahap sebelumnya memenuhi syarat. Setiap perubahan disimpan ke D1 Cloudflare dan dicatat pada riwayat audit.</div>
       <div id="pemdaWorkflowStatus" class="sheet-links-status" role="status" aria-live="polite"></div>
       <div id="pemdaWorkflowSummary" class="pemda-workflow-summary"></div>
-      <div class="pemda-workflow-toolbar"><label for="pemdaWorkflowSearch">Cari OPD<input id="pemdaWorkflowSearch" type="search" maxlength="180" placeholder="Ketik nama OPD..." autocomplete="off"></label><div class="pemda-workflow-toolbar-actions"><span id="pemdaWorkflowYear" class="pemda-year-pill"></span><button id="pemdaWorkflowRefresh" type="button">↻ Muat Ulang</button></div></div>
+      <div class="pemda-workflow-toolbar"><label for="pemdaWorkflowSearch">Cari OPD<input id="pemdaWorkflowSearch" type="search" maxlength="180" placeholder="Ketik nama OPD..." autocomplete="off"></label><div class="pemda-workflow-toolbar-actions"><span id="pemdaWorkflowYear" class="pemda-year-pill"></span><button id="pemdaWorkflowRefresh" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Ulang</button></div></div>
       <div class="pemda-workflow-table-wrap"><table class="pemda-workflow-table"><thead><tr><th class="pemda-num">No.</th><th>OPD dan kelengkapan PM</th><th>Status PM<br><small>Verif 1 · internal</small></th><th>Status QA<br><small>Verif 2 · Auditor/PPUPD</small></th><th>Jadikan Sampel</th><th>Dasar / Catatan Sampling</th><th>Status Verifikasi BPKP<br><small>Verif 3 · sampel saja</small></th><th>Aksi</th></tr></thead><tbody id="pemdaWorkflowTableBody"><tr><td colspan="8" class="pemda-table-empty">Memuat data...</td></tr></tbody></table></div>
       <p class="pemda-workflow-footnote">Indikator kelengkapan di bawah nama OPD bersumber dari data aplikasi: tautan workbook PM, laporan hasil PM, dan evidence yang sudah tersimpan. Status pada tiga tahap verifikasi merupakan rekam jejak terpisah dan tidak mengubah nilai/formula kertas kerja OPD.</p>
       <section id="pemdaWorkflowEditor" class="pemda-workflow-editor" hidden>
@@ -181,14 +145,14 @@
         <div class="pemda-audit-heading"><h5>Riwayat perubahan dan verifikasi</h5><span>Terbaru di atas · maksimal 60 catatan per OPD</span></div><div id="pemdaWorkflowAudit" class="pemda-workflow-audit"><p>Belum dimuat.</p></div>
       </section>
     </div>
-    <div class="sheet-links-footer"><span id="pemdaWorkflowFooterNote" class="pemda-footer-note"></span><button type="button" id="pemdaWorkflowSaveSampling" class="primary">💾 Simpan Pilihan Sampling</button><button type="button" id="pemdaWorkflowCloseFooter">Tutup</button></div>
+    <div class="sheet-links-footer"><span id="pemdaWorkflowFooterNote" class="pemda-footer-note"></span><button type="button" id="pemdaWorkflowSaveSampling" class="primary"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg> Simpan Pilihan Sampling</button><button type="button" id="pemdaWorkflowCloseFooter">Tutup</button></div>
   </div>
 </div>
 
 <!-- ===== DASHBOARD KK PM SPIP KHUSUS PEMERINTAH KABUPATEN MAHAKAM ULU ===== -->
 <div class="sheet-links-overlay" id="pemdaPmDashboardModal" role="dialog" aria-modal="true" aria-labelledby="pemdaPmDashboardTitle">
   <div class="sheet-links-modal pemda-pm-dashboard-modal">
-    <div class="sheet-links-header"><div><h3 id="pemdaPmDashboardTitle">📘 KK PM SPIP — Pemerintah Kabupaten Mahakam Ulu</h3><div class="pemda-workflow-subtitle">Workbook khusus tingkat Pemda · sumber master spreadsheet resmi · data OPD tetap terpisah</div></div><button class="sheet-links-close" id="pemdaPmDashboardClose" aria-label="Tutup">&times;</button></div>
+    <div class="sheet-links-header"><div><h3 id="pemdaPmDashboardTitle"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg> KK PM SPIP — Pemerintah Kabupaten Mahakam Ulu</h3><div class="pemda-workflow-subtitle">Workbook khusus tingkat Pemda · sumber master spreadsheet resmi · data OPD tetap terpisah</div></div><button class="sheet-links-close" id="pemdaPmDashboardClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button></div>
     <div class="sheet-links-body">
       <div class="sheet-links-info pemda-pm-source-note"><b>Catatan sumber:</b> Workbook ini dibuat sebagai salinan tersendiri dari master KK PM SPIP yang dikonfigurasi pada server, divalidasi terhadap seluruh tab inti wajib; tab tambahan tetap dipertahankan dan tidak menautkan penyimpanan isian ke salah satu OPD. Ringkasan OPD sampling di bawah ditarik dari database aplikasi untuk tahun yang dipilih; nilai formula yang tersedia ditampilkan sebagai data sumber, bukan diubah oleh dashboard ini.</div>
       <div id="pemdaPmDashboardStatus" class="sheet-links-status" role="status" aria-live="polite">Memuat dashboard Pemda...</div>
@@ -199,20 +163,20 @@
       </section>
       <div id="pemdaPmDashboardSummary" class="pemda-pm-dashboard-summary"></div>
       <section class="pemda-pm-workbook-panel">
-        <div class="pemda-pm-workbook-heading"><div><span class="pemda-pm-kicker">WORKBOOK PEMDA TERSENDIRI</span><h4 id="pemdaPmWorkbookName">KK PM SPIP Pemda belum dibuat</h4><p id="pemdaPmWorkbookMeta">Gunakan master spreadsheet KK PM SPIP yang sudah dipakai aplikasi.</p></div><div class="pemda-pm-workbook-actions"><button id="pemdaPmWorkbookRefresh" type="button">↻ Muat Ulang</button><button id="pemdaPmWorkbookCreate" class="primary" type="button" hidden>＋ Buat dari Master</button><button id="pemdaPmWorkbookSync" type="button" hidden>↻ Sinkronkan Master</button><button id="pemdaPmWorkbookOpen" class="primary" type="button" hidden>↗ Buka KK PM SPIP Pemda</button></div></div>
+        <div class="pemda-pm-workbook-heading"><div><span class="pemda-pm-kicker">WORKBOOK PEMDA TERSENDIRI</span><h4 id="pemdaPmWorkbookName">KK PM SPIP Pemda belum dibuat</h4><p id="pemdaPmWorkbookMeta">Gunakan master spreadsheet KK PM SPIP yang sudah dipakai aplikasi.</p></div><div class="pemda-pm-workbook-actions"><button id="pemdaPmWorkbookRefresh" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Ulang</button><button id="pemdaPmWorkbookCreate" class="primary" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"/></svg> Buat dari Master</button><button id="pemdaPmWorkbookSync" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Sinkronkan Master</button><button id="pemdaPmWorkbookOpen" class="primary" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg> Buka KK PM SPIP Pemda</button></div></div>
         <div id="pemdaPmWorkbookNotice" class="pemda-pm-workbook-notice">Belum ada workbook terverifikasi untuk tahun ini.</div>
         <div class="pemda-pm-sheet-list-heading"><h5>Sheet dari template master</h5><span id="pemdaPmSheetCount">Seluruh sheet dari master</span></div>
         <div id="pemdaPmSheetList" class="pemda-pm-sheet-list"><div class="pemda-pm-empty">Memuat daftar sheet dari master...</div></div>
       </section>
       <section class="pemda-pm-template-panel" id="pemdaPmTemplateAdminPanel" hidden>
         <div class="pemda-pm-panel-title"><div><span class="pemda-pm-kicker">SUMBER MASTER GOOGLE SHEETS</span><h4>Perbarui ID / Link Template KK PM SPIP</h4><p>Masukkan ID atau link spreadsheet master. Sistem memvalidasi seluruh tab inti dan formula wajib, serta mempertahankan semua tab tambahan sesuai urutan master sebelum menyimpan perubahan.</p></div><span class="pemda-pm-template-state" id="pemdaPmTemplateValidationState">Memuat konfigurasi…</span></div>
-        <div class="pemda-pm-template-controls"><label for="pemdaPmTemplateId">ID atau Link Google Spreadsheet Master<input id="pemdaPmTemplateId" type="text" placeholder="Tempel ID atau URL Google Sheets" autocomplete="off" spellcheck="false"></label><div class="pemda-pm-template-actions"><button type="button" id="pemdaPmTemplateOpenLink">↗ Buka Master</button><button type="button" class="primary" id="pemdaPmTemplateUpdate">✓ Validasi ID &amp; Perbarui Workbook</button></div></div>
+        <div class="pemda-pm-template-controls"><label for="pemdaPmTemplateId">ID atau Link Google Spreadsheet Master<input id="pemdaPmTemplateId" type="text" placeholder="Tempel ID atau URL Google Sheets" autocomplete="off" spellcheck="false"></label><div class="pemda-pm-template-actions"><button type="button" id="pemdaPmTemplateOpenLink"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg> Buka Master</button><button type="button" class="primary" id="pemdaPmTemplateUpdate"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> Validasi ID &amp; Perbarui Workbook</button></div></div>
         <div class="pemda-pm-template-meta">Master aktif: <a id="pemdaPmTemplateLink" href="#" target="_blank" rel="noopener">Memuat konfigurasi master…</a><span id="pemdaPmTemplateUpdated"></span><small id="pemdaPmTemplateSourceNote"></small></div>
-        <div class="pemda-pm-template-admin-actions"><button type="button" id="pemdaPmTemplateRefreshAll">↻ Perbarui Workbook Pemda + Semua OPD</button><button type="button" id="pemdaPmTemplateRetry" disabled>↻ Retry / Lanjutkan Pembaruan</button><small>Khusus akun Pemda dan Irban. Jika proses terputus/error, gunakan Retry untuk melanjutkan workbook yang belum berhasil; workbook yang sudah sesuai master dilewati. Evidence di R2 tidak disentuh.</small></div>
+        <div class="pemda-pm-template-admin-actions"><button type="button" id="pemdaPmTemplateRefreshAll"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Perbarui Workbook Pemda + Semua OPD</button><button type="button" id="pemdaPmTemplateRetry" disabled><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Retry / Lanjutkan Pembaruan</button><small>Khusus akun Pemda dan Irban. Jika proses terputus/error, gunakan Retry untuk melanjutkan workbook yang belum berhasil; workbook yang sudah sesuai master dilewati. Evidence di R2 tidak disentuh.</small></div>
         <div id="pemdaPmTemplateStatus" class="pemda-pm-inline-status" role="status" aria-live="polite"></div>
       </section>
       <section class="pemda-pm-evidence-panel" id="pemdaPmEvidencePanel">
-        <div class="pemda-pm-panel-title"><div><span class="pemda-pm-kicker">UPLOAD EVIDENCE PEMDA</span><h4>Evidence Struktur dan Proses — KK PM SPIP</h4><p>Fitur ini khusus akun Pemda dan disimpan terpisah dari evidence setiap OPD. Hanya target <b>T2 (KK3.2)</b>, <b>T3 (KK3.3)</b>, dan <b>T4 (KK3.4)</b> yang diizinkan.</p></div><button type="button" id="pemdaPmEvidenceRefresh">↻ Muat Ulang Evidence</button></div>
+        <div class="pemda-pm-panel-title"><div><span class="pemda-pm-kicker">UPLOAD EVIDENCE PEMDA</span><h4>Evidence Struktur dan Proses — KK PM SPIP</h4><p>Fitur ini khusus akun Pemda dan disimpan terpisah dari evidence setiap OPD. Hanya target <b>T2 (KK3.2)</b>, <b>T3 (KK3.3)</b>, dan <b>T4 (KK3.4)</b> yang diizinkan.</p></div><button type="button" id="pemdaPmEvidenceRefresh"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Ulang Evidence</button></div>
         <div id="pemdaPmEvidenceStatus" class="pemda-pm-inline-status" role="status" aria-live="polite"></div>
         <div class="pemda-pm-evidence-upload-grid">
           <label for="pemdaEvidenceTarget">Target / Sheet<select id="pemdaEvidenceTarget"><option value="T2">T2 · KK3.2 — Keandalan Pelaporan Keuangan</option><option value="T3">T3 · KK3.3 — Pengamanan Aset Daerah</option><option value="T4">T4 · KK3.4 — Ketaatan Peraturan</option></select></label>
@@ -220,7 +184,7 @@
           <label for="pemdaEvidenceParam">Parameter<select id="pemdaEvidenceParam"><option value="">Pilih subunsur terlebih dahulu</option></select></label>
           <label for="pemdaEvidenceGrade">Grade evidence<select id="pemdaEvidenceGrade"><option value="A">A · Level 5</option><option value="B">B · Level 4</option><option value="C" selected>C · Level 3</option><option value="D">D · Level 2</option><option value="E">E · Level 1</option></select></label>
           <label class="pemda-pm-evidence-file-input" for="pemdaEvidenceInput">Pilih file evidence (maks. 10 MB/file)<input id="pemdaEvidenceInput" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.webp,.zip,.7z,.txt,.csv"></label>
-          <div class="pemda-pm-evidence-upload-action"><button type="button" class="primary" id="pemdaEvidenceUpload">⬆ Upload Evidence Pemda</button><small>Penyimpanan wajib: R2 + Google Drive. Upload lengkap setelah salinan Google Drive terverifikasi; status tertunda/gagal perlu ditindaklanjuti.</small></div>
+          <div class="pemda-pm-evidence-upload-action"><button type="button" class="primary" id="pemdaEvidenceUpload"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-upload"/></svg> Upload Evidence Pemda</button><small>Penyimpanan wajib: R2 + Google Drive. Upload lengkap setelah salinan Google Drive terverifikasi; status tertunda/gagal perlu ditindaklanjuti.</small></div>
         </div>
         <div id="pemdaEvidenceGuidance" aria-live="polite"></div>
         <div class="pemda-pm-evidence-summary" id="pemdaEvidenceSummary"></div>
@@ -238,7 +202,7 @@
         <div id="pemdaEvidenceFileList" class="pemda-pm-evidence-list"><div class="pemda-pm-empty">Memuat daftar evidence Pemda…</div></div>
       </section>
       <section class="pemda-pm-samples-panel">
-        <div class="pemda-pm-sheet-list-heading"><div><h4>OPD Sampling Terpilih</h4><p>Nilai dan progres ditarik dari data OPD yang sudah tersimpan pada aplikasi untuk tahun aktif.</p></div><button id="pemdaPmSamplingManage" type="button">⚙ Kelola Sampling / Verifikasi</button></div>
+        <div class="pemda-pm-sheet-list-heading"><div><h4>OPD Sampling Terpilih</h4><p>Nilai dan progres ditarik dari data OPD yang sudah tersimpan pada aplikasi untuk tahun aktif.</p></div><button id="pemdaPmSamplingManage" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-settings"/></svg> Kelola Sampling / Verifikasi</button></div>
         <div class="pemda-pm-table-wrap"><table class="pemda-pm-table"><thead><tr><th>No.</th><th>OPD sampling / dasar pemilihan</th><th>Nilai Struktur &amp; Proses</th><th>Nilai Maturitas SPIP</th><th>MRI</th><th>IEPK</th><th>Kapabilitas APIP</th><th>PM Internal</th><th>QA Auditor/PPUPD</th><th>Verifikasi BPKP</th><th>Aksi</th></tr></thead><tbody id="pemdaPmSamplingBody"><tr><td colspan="11" class="pemda-pm-empty">Memuat data OPD sampling...</td></tr></tbody></table></div>
         <p class="pemda-pm-table-note">Nilai ditampilkan sesuai sumber yang dilaporkan endpoint aplikasi. Jika nilai formula belum tersedia atau proses sinkronisasi mengalami error, dashboard menandainya sebagai “—” dan tidak membuat nilai pengganti. Gunakan detail OPD untuk membuka kertas kerja sumber.</p>
       </section>
@@ -250,9 +214,101 @@
 <!-- ===== VIEW: DAFTAR OPD (FITUR LENGKAP) ===== -->
 <div id="opdListView" class="view-section hidden">
   <div class="panel">
-    <div class="panel-head"><h2>🏢 Daftar OPD - Tahun <span id="currentYearLabel">2026</span></h2><p class="status-msg" id="saveStatus"></p></div>
-    <p class="desc">Nilai Maturitas, MRI, IEPK, dan Nilai Kapabilitas APIP ditarik otomatis dari hasil formula workbook KK. Nilai Struktur dan Proses dihitung dari parameter Evidence Struktur &amp; Proses. Status dan kelengkapan mengikuti progres evidence workbook.</p>
-    <div class="table-wrap"><table><thead><tr><th style="width:40px;">No.</th><th style="min-width:190px;">OPD</th><th style="min-width:170px;">Status Pengisian / Verifikasi</th><th style="min-width:240px;">Nilai Maturitas Penyelenggaraan SPIP Terintegrasi</th><th style="width:105px;">MRI</th><th style="width:105px;">IEPK</th><th style="min-width:160px;">Nilai Kapabilitas APIP</th><th style="min-width:120px;">Status</th><th style="min-width:120px;">Evidence</th><th style="min-width:120px;">RTP</th><th style="min-width:170px;">Nilai Struktur dan Proses</th><th style="min-width:145px;">Status Struktur dan Proses</th><th style="min-width:190px;">Kelengkapan Struktur dan Proses</th><th style="min-width:180px;">Evidence Struktur dan Proses</th><th style="min-width:220px;">Penjaminan Kualitas / Quality Assurance APIP</th><th style="width:78px;">KK SPIP</th><th style="min-width:220px;">KK PM SPIP</th><th style="min-width:145px;">Laporan Hasil PM SPIP</th><th style="min-width:150px;">SK SATGAS SPIP</th><th style="min-width:180px;">RR Strategic PA</th><th style="min-width:180px;">Risiko Fraud Strategic PA</th><th style="min-width:180px;">RR Tactical KPA Program</th><th style="min-width:180px;">Risiko Fraud Tactical KPA Program</th><th style="min-width:180px;">RR Operasional PPTK</th><th style="min-width:180px;">Risiko Fraud Operasional PPTK</th><th style="width:78px;">KK RTP</th><th style="min-width:155px;">Laporan Pemantauan RR_RTP</th><th style="min-width:135px;">Evidence RTP</th><th style="min-width:145px;">Tindak Lanjut LHE SPIP</th><th style="width:50px;"></th></tr></thead><tbody id="tableBody"></tbody></table></div>
+    <div class="panel-head">
+      <div><h2>Daftar OPD <span id="currentYearLabel">2026</span></h2><p class="status-msg" id="saveStatus" role="status"></p></div>
+      <div class="admin-actions">
+        <button id="btnAdd" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"/></svg> Tambah OPD</button>
+        <button id="btnAddYear" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-calendar"/></svg> Tambah Tahun</button>
+        <button id="btnBackup" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-history"/></svg> Riwayat Backup</button>
+        <button id="btnDeleteYear" title="Hapus tahun yang dipilih" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg> Hapus Tahun</button>
+        <button id="btnClear" type="button" style="display:none"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg> Kosongkan</button>
+      </div>
+    </div>
+    <p class="desc">Nilai maturitas, MRI, IEPK, dan kapabilitas APIP bersumber dari formula kertas kerja. Nilai Struktur dan Proses dihitung dari evidence yang telah diverifikasi.</p>
+    <section id="setdaEntry" class="setda-panel" hidden></section>
+    <div class="opd-toolbar">
+      <div class="opd-search-wrap">
+        <label class="opd-search"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-search"/></svg> <input type="search" id="opdSearch" autocomplete="off" placeholder="Cari nama OPD" aria-label="Cari nama OPD"></label>
+        <span id="opdCount" role="status"></span>
+      </div>
+      <div class="column-jumps" role="group" aria-label="Geser ke kelompok kolom">
+        <button type="button" data-start="3" aria-pressed="true">Nilai &amp; Status</button>
+        <button type="button" data-start="11" aria-pressed="false">Struktur &amp; QA</button>
+        <button type="button" data-start="16" aria-pressed="false">Kertas Kerja</button>
+        <button type="button" data-start="19" aria-pressed="false">Risiko</button>
+        <button type="button" data-start="26" aria-pressed="false">RTP &amp; LHE</button>
+      </div>
+    </div>
+    <div class="table-wrap" id="opdScroll" role="region" aria-label="Tabel OPD, geser untuk melihat seluruh kolom" tabindex="0">
+      <table id="opdTable" style="--table-width:4077px" aria-label="Penilaian, bukti dan tindak lanjut OPD">
+        <colgroup>
+          <col style="width:48px">
+          <col style="width:230px">
+          <col style="width:185px">
+          <col style="width:184px">
+          <col style="width:94px">
+          <col style="width:94px">
+          <col style="width:142px">
+          <col style="width:128px">
+          <col style="width:128px">
+          <col style="width:120px">
+          <col style="width:128px">
+          <col style="width:128px">
+          <col style="width:152px">
+          <col style="width:162px">
+          <col style="width:189px">
+          <col style="width:92px">
+          <col style="width:168px">
+          <col style="width:122px">
+          <col style="width:118px">
+          <col style="width:133px">
+          <col style="width:148px">
+          <col style="width:145px">
+          <col style="width:151px">
+          <col style="width:148px">
+          <col style="width:151px">
+          <col style="width:90px">
+          <col style="width:145px">
+          <col style="width:149px">
+          <col style="width:137px">
+          <col style="width:68px">
+        </colgroup>
+        <thead><tr>
+          <th scope="col">No.</th>
+          <th scope="col">OPD</th>
+          <th scope="col">Status Pengisian / Verifikasi</th>
+          <th scope="col">Nilai Maturitas Penyelenggaraan SPIP Terintegrasi</th>
+          <th scope="col">MRI</th>
+          <th scope="col">IEPK</th>
+          <th scope="col">Nilai Kapabilitas APIP</th>
+          <th scope="col">Status</th>
+          <th scope="col">Evidence</th>
+          <th scope="col">RTP</th>
+          <th scope="col">Nilai Struktur dan Proses</th>
+          <th scope="col">Status Struktur dan Proses</th>
+          <th scope="col">Kelengkapan Struktur dan Proses</th>
+          <th scope="col">Evidence Struktur dan Proses</th>
+          <th scope="col">Penjaminan Kualitas / Quality Assurance APIP</th>
+          <th scope="col">KK SPIP</th>
+          <th scope="col">KK PM SPIP</th>
+          <th scope="col">Laporan Hasil PM SPIP</th>
+          <th scope="col">SK SATGAS SPIP</th>
+          <th scope="col">RR Strategic PA</th>
+          <th scope="col">Risiko Fraud Strategic PA</th>
+          <th scope="col">RR Tactical KPA Program</th>
+          <th scope="col">Risiko Fraud Tactical KPA Program</th>
+          <th scope="col">RR Operasional PPTK</th>
+          <th scope="col">Risiko Fraud Operasional PPTK</th>
+          <th scope="col">KK RTP</th>
+          <th scope="col">Laporan Pemantauan RR_RTP</th>
+          <th scope="col">Evidence RTP</th>
+          <th scope="col">Tindak Lanjut LHE SPIP</th>
+          <th scope="col">Aksi</th>
+        </tr></thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+    <div id="opdNoResults" hidden>Tidak ada OPD yang sesuai dengan pencarian.</div>
     <div class="empty-state" id="emptyState" style="display:none;">Belum ada OPD. Klik <strong>"Tambah OPD"</strong> untuk memulai.</div>
   </div>
 </div>
@@ -260,11 +316,11 @@
 <!-- Modal nilai resmi BPKP: tersimpan terpisah dari hasil mandiri OPD -->
 <div class="sheet-links-overlay" id="bpkpOfficialModal">
   <div class="sheet-links-modal" style="max-width:700px;">
-    <div class="sheet-links-header"><h3>🏛️ Nilai Resmi BPKP — Tingkat Pemda</h3><button class="sheet-links-close" id="bpkpOfficialClose" aria-label="Tutup">&times;</button></div>
+    <div class="sheet-links-header"><h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-gov"/></svg> Nilai Resmi BPKP — Tingkat Pemda</h3><button class="sheet-links-close" id="bpkpOfficialClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button></div>
     <div class="sheet-links-body">
       <div class="sheet-links-info">Data ini terpisah dari skor mandiri setiap OPD. Isi hanya berdasarkan hasil evaluasi resmi BPKP; data baru dianggap resmi pada dashboard setelah opsi finalisasi dicentang dan disimpan.</div>
       <div class="sheet-links-status" id="bpkpOfficialStatus"></div>
-      <div class="sheet-links-info"><button id="bpkpOfficialLoadDraft" type="button">🔄 Muat Draft &amp; Riwayat (password diperlukan)</button></div>
+      <div class="sheet-links-info"><button id="bpkpOfficialLoadDraft" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Draft &amp; Riwayat (password diperlukan)</button></div>
       <div class="bpkp-score-grid">
         <label>Nilai SPIP Pemda (1–5)<input id="bpkpOfficialSpip" type="number" min="1" max="5" step="0.01"></label>
         <label>Indeks MRI Pemda (1–5)<input id="bpkpOfficialMri" type="number" min="1" max="5" step="0.01"></label>
@@ -278,7 +334,7 @@
       <div id="bpkpOfficialLockedNote" class="sheet-links-info" style="display:none;"></div>
       <div id="bpkpOfficialAudit" class="bpkp-official-audit" style="display:none;"></div>
     </div>
-    <div class="sheet-links-footer"><button id="bpkpOfficialUnlock" type="button" style="display:none;">🔓 Buka Kunci</button><button id="bpkpOfficialSave" class="primary" type="button">Simpan Nilai</button><button id="bpkpOfficialCancel" type="button">Tutup</button></div>
+    <div class="sheet-links-footer"><button id="bpkpOfficialUnlock" type="button" style="display:none;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-unlock"/></svg> Buka Kunci</button><button id="bpkpOfficialSave" class="primary" type="button">Simpan Nilai</button><button id="bpkpOfficialCancel" type="button">Tutup</button></div>
   </div>
 </div>
 
@@ -286,18 +342,18 @@
 <div class="modal-overlay qa-apip-overlay" id="qaApipModal">
   <div class="modal qa-apip-modal">
     <div class="modal-header qa-apip-modal-header">
-      <div><h3>🛡️ Penjaminan Kualitas / Quality Assurance APIP</h3><p class="qa-apip-modal-opd" id="qaApipModalOpdName"></p></div>
-      <button class="modal-close" id="qaApipClose">&times;</button>
+      <div><h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Penjaminan Kualitas / Quality Assurance APIP</h3><p class="qa-apip-modal-opd" id="qaApipModalOpdName"></p></div>
+      <button class="modal-close" id="qaApipClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button>
     </div>
     <div class="qa-apip-summary" id="qaApipSummary"></div>
     <div class="qa-apip-tabs" id="qaApipTabs">
-      <button type="button" data-qa-tab="petunjuk">📖 Petunjuk</button>
-      <button type="button" data-qa-tab="form">🛡️ KK Penjaminan Kualitas</button>
-      <button type="button" data-qa-tab="rekapParameter">📊 Rekap Parameter</button>
-      <button type="button" data-qa-tab="rekapUnsur">📈 Rekap Unsur</button>
+      <button type="button" data-qa-tab="petunjuk"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg> Petunjuk</button>
+      <button type="button" data-qa-tab="form"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> KK Penjaminan Kualitas</button>
+      <button type="button" data-qa-tab="rekapParameter"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chart"/></svg> Rekap Parameter</button>
+      <button type="button" data-qa-tab="rekapUnsur"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trend"/></svg> Rekap Unsur</button>
       <button type="button" data-qa-tab="mapping">Pemetaan Evidence</button>
       <button type="button" id="qaApipRefreshMapping">Perbarui Pemetaan 3.1–3.4</button>
-      <button type="button" id="qaApipExport">⬇️ Export Excel</button>
+      <button type="button" id="qaApipExport"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-download"/></svg> Export Excel</button>
     </div>
     <div class="qa-apip-status" id="qaApipStatus"></div>
     <div class="qa-apip-body" id="qaApipContent"></div>
@@ -311,32 +367,32 @@
     <div class="modal-header kk-pm-modal-header">
       <div>
         <div class="kk-pm-kicker">KERTAS KERJA PENILAIAN</div>
-        <h3>📝 Kertas Kerja PM SPIP</h3>
+        <h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-note"/></svg> Kertas Kerja PM SPIP</h3>
         <p class="kk-pm-modal-opd" id="kkPmModalOpdName"></p>
       </div>
-      <button class="modal-close" id="kkPmClose">&times;</button>
+      <button class="modal-close" id="kkPmClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button>
     </div>
     <div class="kk-pm-summary" id="kkPmSummary"></div>
     <div class="kk-pm-toolbar">
       <div class="kk-pm-tabs" id="kkPmTabs">
-        <button type="button" data-pm-tab="allSheets">📚 Seluruh Workbook (28 Sheet)</button>
-        <button type="button" data-pm-tab="summary">📊 Ringkasan PM</button>
-        <button type="button" data-pm-tab="rpjmd">🎯 Pemetaan Sasaran RPJMD</button>
+        <button type="button" data-pm-tab="allSheets"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-library"/></svg> Seluruh Workbook (28 Sheet)</button>
+        <button type="button" data-pm-tab="summary"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chart"/></svg> Ringkasan PM</button>
+        <button type="button" data-pm-tab="rpjmd"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-target"/></svg> Pemetaan Sasaran RPJMD</button>
         <button type="button" data-pm-tab="T1">T1 · KK3.1 (Seluruh OPD)</button>
         <button type="button" data-pm-tab="T2">T2 · KK3.2 (BPKAD)</button>
         <button type="button" data-pm-tab="T3">T3 · KK3.3 (BPKAD)</button>
         <button type="button" data-pm-tab="T4">T4 · KK3.4 (Inspektorat)</button>
       </div>
       <div class="kk-pm-actions">
-        <button type="button" id="kkPmOpenWorkbook" class="kk-pm-action">↗️ Buka Spreadsheet PM</button>
-        <button type="button" id="kkPmSyncWorkbook" class="kk-pm-action">↻ Sinkronkan Workbook</button>
-        <button type="button" id="kkPmExportFull" class="kk-pm-action">⬇️ Export Workbook Excel</button>
-        <button type="button" id="kkPmExport" class="kk-pm-action">⬇️ Export Rekap PM</button>
+        <button type="button" id="kkPmOpenWorkbook" class="kk-pm-action"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg> Buka Spreadsheet PM</button>
+        <button type="button" id="kkPmSyncWorkbook" class="kk-pm-action"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Sinkronkan Workbook</button>
+        <button type="button" id="kkPmExportFull" class="kk-pm-action"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-download"/></svg> Export Workbook Excel</button>
+        <button type="button" id="kkPmExport" class="kk-pm-action"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-download"/></svg> Export Rekap PM</button>
       </div>
     </div>
     <section class="kk-pm-account-master-panel" aria-label="Pengaturan master dan pembaruan seluruh workbook KK PM SPIP" hidden>
-      <div class="kk-pm-account-master-heading"><div><b>Perbarui ID Master &amp; Seluruh Workbook KK PM SPIP</b><small>Khusus akun Pemda (Super Admin Daerah) dan Irban. ID master berlaku global; aksi ini memperbarui workbook Pemda dan seluruh workbook OPD untuk tahun yang dipilih, serta mengganti mirror XLSX di R2. Workbook sebelumnya tetap disimpan sebagai riwayat pemulihan.</small></div><button type="button" id="kkPmMasterReload" class="kk-pm-action">↻ Muat ID Aktif</button></div>
-      <div class="kk-pm-account-master-controls"><label for="kkPmMasterIdInput">ID / Link Google Spreadsheet master<input id="kkPmMasterIdInput" type="text" placeholder="Tempel ID atau URL Google Sheets master" autocomplete="off" spellcheck="false"></label><button type="button" id="kkPmMasterUpdateAndSync" class="kk-pm-action primary">✓ Validasi ID &amp; Perbarui Semua Workbook</button><button type="button" id="kkPmMasterRetryAndSync" class="kk-pm-action" disabled>↻ Retry / Lanjutkan Pembaruan</button></div>
+      <div class="kk-pm-account-master-heading"><div><b>Perbarui ID Master &amp; Seluruh Workbook KK PM SPIP</b><small>Khusus akun Pemda (Super Admin Daerah) dan Irban. ID master berlaku global; aksi ini memperbarui workbook Pemda dan seluruh workbook OPD untuk tahun yang dipilih, serta mengganti mirror XLSX di R2. Workbook sebelumnya tetap disimpan sebagai riwayat pemulihan.</small></div><button type="button" id="kkPmMasterReload" class="kk-pm-action"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat ID Aktif</button></div>
+      <div class="kk-pm-account-master-controls"><label for="kkPmMasterIdInput">ID / Link Google Spreadsheet master<input id="kkPmMasterIdInput" type="text" placeholder="Tempel ID atau URL Google Sheets master" autocomplete="off" spellcheck="false"></label><button type="button" id="kkPmMasterUpdateAndSync" class="kk-pm-action primary"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg> Validasi ID &amp; Perbarui Semua Workbook</button><button type="button" id="kkPmMasterRetryAndSync" class="kk-pm-action" disabled><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Retry / Lanjutkan Pembaruan</button></div>
       <div id="kkPmMasterUpdateStatus" class="kk-pm-account-master-status" role="status" aria-live="polite">Memuat konfigurasi master…</div>
     </section>
     <div class="kk-pm-status" id="kkPmStatus"></div>
@@ -350,7 +406,7 @@
   <div class="modal">
     <div class="modal-header">
       <h3 id="kpiChartTitle">Grafik KPI</h3>
-      <button class="modal-close" id="kpiChartClose">&times;</button>
+      <button class="modal-close" id="kpiChartClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button>
     </div>
     <div class="chart-container chart-scroll">
       <canvas id="kpiChartCanvas"></canvas>
@@ -359,17 +415,17 @@
 </div>
 
 <!-- Modal Edit Subunsur -->
-<div class="modal-overlay" id="editModal"><div class="modal"><div class="modal-header"><h3>📁 Evidence Struktur dan Proses: <span id="modalOpdName"></span></h3><button class="modal-close" id="modalClose">&times;</button></div><div class="sub-grid" id="subunsurContainer"></div>
+<div class="modal-overlay" id="editModal"><div class="modal"><div class="modal-header"><h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-folder"/></svg> Evidence Struktur dan Proses: <span id="modalOpdName"></span></h3><button class="modal-close" id="modalClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button></div><div class="sub-grid" id="subunsurContainer"></div>
   <div id="modalSaveStatus" role="status" aria-live="polite" style="display:none; margin-bottom:15px; text-align:center; font-weight:bold; font-size:14px;"></div>
   <div class="modal-actions"><button id="modalCancel" class="danger">Batal</button><button id="modalSave" class="primary">Simpan Detail</button></div></div></div>
 
 <!-- Modal Hapus OPD -->
-<div class="confirm-overlay" id="confirmModal"><div class="confirm-modal"><div class="confirm-icon">🗑️</div><h4>Hapus OPD?</h4><p id="confirmMessage">Yakin ingin menghapus OPD ini?</p><div id="confirmError" style="display:none; background:#fee2e2; color:#dc2626; padding:10px; border-radius:6px; margin-bottom:12px; font-size:13px; font-weight:500; text-align:center; border:1px solid #fecaca;"></div><div style="position:relative; margin-bottom:12px;"><input type="password" id="confirmPassword" placeholder="Masukkan password untuk hapus" style="width:100%; padding:12px 40px 12px 12px; border:1px solid var(--border); border-radius:6px;"><span id="togglePassword" class="eye-icon" style="position:absolute; right:12px; top:50%; transform:translateY(-50%); cursor:pointer;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span></div><div class="confirm-actions"><button id="confirmCancel" class="danger" onclick="closeConfirmModal()">Batal</button><button id="confirmOk" class="primary">Ya, Hapus</button></div></div></div>
+<div class="confirm-overlay" id="confirmModal"><div class="confirm-modal"><div class="confirm-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg></div><h4>Hapus OPD?</h4><p id="confirmMessage">Yakin ingin menghapus OPD ini?</p><div id="confirmError" style="display:none; background:#fee2e2; color:#dc2626; padding:10px; border-radius:6px; margin-bottom:12px; font-size:13px; font-weight:500; text-align:center; border:1px solid #fecaca;"></div><div style="position:relative; margin-bottom:12px;"><input type="password" id="confirmPassword" placeholder="Masukkan password untuk hapus" style="width:100%; padding:12px 40px 12px 12px; border:1px solid var(--border); border-radius:6px;"><span id="togglePassword" class="eye-icon" style="position:absolute; right:12px; top:50%; transform:translateY(-50%); cursor:pointer;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span></div><div class="confirm-actions"><button id="confirmCancel" class="danger" onclick="closeConfirmModal()">Batal</button><button id="confirmOk" class="primary">Ya, Hapus</button></div></div></div>
 
 <!-- Modal Tambah Tahun -->
 <div class="confirm-overlay" id="addYearModal">
   <div class="confirm-modal">
-    <div class="confirm-icon">📅</div>
+    <div class="confirm-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-calendar"/></svg></div>
     <h4>Tambah Tahun Baru</h4>
     <p>Anda akan membuat arsip data untuk tahun <span id="newYearPreview" style="font-weight:700;color:var(--primary);"></span></p>
     <div class="year-badge" id="newYearBadge"></div>
@@ -384,7 +440,7 @@
 <!-- Modal Hapus Tahun -->
 <div class="confirm-overlay" id="deleteYearModal">
   <div class="confirm-modal">
-    <div class="confirm-icon">🗑️</div>
+    <div class="confirm-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg></div>
     <h4>Hapus Tahun?</h4>
     <p id="deleteYearMessage">Yakin ingin menghapus tahun ini?</p>
     <div id="deleteYearError" style="display:none; background:#fee2e2; color:#dc2626; padding:10px; border-radius:6px; margin-bottom:12px; font-size:13px; font-weight:500; text-align:center; border:1px solid #fecaca;"></div>
@@ -404,7 +460,7 @@
 <!-- Modal Tambah OPD -->
 <div class="confirm-overlay" id="addOpdModal">
   <div class="confirm-modal">
-    <div class="confirm-icon">🏛️</div>
+    <div class="confirm-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-gov"/></svg></div>
     <h4>Tambah OPD Baru</h4>
     <p>Tambahkan OPD baru ke data tahun yang sedang dipilih. Setelah OPD tersimpan, Super Admin dapat membuat akun Operator OPD melalui menu Manajemen Akun.</p>
     <label for="addOpdNameInput" style="display:block;text-align:left;font-weight:700;margin:12px 0 6px;">Nama OPD</label>
@@ -420,7 +476,7 @@
 <div class="confirm-overlay" id="accountManagementModal">
   <div class="confirm-modal" style="max-width:1120px;width:94%;max-height:92vh;overflow:auto;text-align:left;padding:26px;">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-      <div><h4 style="margin:0 0 5px;">👥 Manajemen Akun Kawal SPIP</h4><p style="margin:0 0 18px;">Super Admin dapat menambah akun, mengaktifkan/menonaktifkan akun, dan mereset password. Password tidak ditampilkan kembali.</p></div>
+      <div><h4 style="margin:0 0 5px;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-users"/></svg> Manajemen Akun Kawal SPIP</h4><p style="margin:0 0 18px;">Super Admin dapat menambah akun, mengaktifkan/menonaktifkan akun, dan mereset password. Password tidak ditampilkan kembali.</p></div>
       <button id="accountManagementClose" type="button" class="danger" style="padding:8px 12px;">Tutup</button>
     </div>
     <form id="accountUserForm" autocomplete="off" style="border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:18px;">
@@ -433,9 +489,9 @@
         <label>Password awal<input id="accountPassword" type="password" required minlength="16" maxlength="128" autocomplete="new-password" placeholder="Minimal 16 karakter" style="display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:5px;border:1px solid var(--border);border-radius:8px;"></label>
       </div>
       <p style="font-size:12px;color:var(--text-secondary);margin:10px 0;">Gunakan password unik minimal 16 karakter. Role Operator OPD wajib terikat tepat ke satu nama OPD. Role selain Operator OPD mengikuti cakupan kewenangan sistem.</p>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><button id="accountCreateBtn" type="submit" class="primary">＋ Buat Akun</button><span id="accountUserStatus" aria-live="polite" style="font-size:13px;"></span></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><button id="accountCreateBtn" type="submit" class="primary"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"/></svg> Buat Akun</button><span id="accountUserStatus" aria-live="polite" style="font-size:13px;"></span></div>
     </form>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><h5 style="font-size:15px;margin:0;">Daftar akun terdaftar</h5><button id="accountReloadBtn" type="button" class="nav-btn light" style="padding:8px 12px;">↻ Muat ulang</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><h5 style="font-size:15px;margin:0;">Daftar akun terdaftar</h5><button id="accountReloadBtn" type="button" class="nav-btn light" style="padding:8px 12px;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat ulang</button></div>
     <div style="overflow:auto;border:1px solid var(--border);border-radius:10px;">
       <table style="width:100%;min-width:800px;border-collapse:collapse;font-size:13px;"><thead><tr style="background:var(--surface-muted,#f8fafc);text-align:left;"><th style="padding:10px;">Username / Nama</th><th style="padding:10px;">Role</th><th style="padding:10px;">Cakupan</th><th style="padding:10px;">Status</th><th style="padding:10px;">Login terakhir</th><th style="padding:10px;">Tindakan</th></tr></thead><tbody id="accountUsersTable"><tr><td colspan="6" style="padding:14px;text-align:center;">Klik muat ulang untuk membaca akun.</td></tr></tbody></table>
     </div>
@@ -461,7 +517,7 @@
 <!-- Modal Backup -->
 <div class="confirm-overlay" id="backupModal">
   <div class="confirm-modal" style="border-top: 5px solid var(--primary); max-width: 700px; text-align: left;">
-    <div class="confirm-icon" style="font-size: 50px; color: var(--primary); background: var(--primary-light); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;">🔄</div>
+    <div class="confirm-icon" style="font-size: 50px; color: var(--primary); background: var(--primary-light); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg></div>
     <h4 style="font-size: 18px; font-weight: 800; color: var(--text); margin-bottom: 6px; text-align: center;">Riwayat Backup Data - <span id="backupYearLabel">2026</span></h4>
     <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 24px; text-align: center;">Daftar backup otomatis yang tersimpan per tahun. Pilih salah satu untuk memulihkan.</p>
     <div id="backupListContainer"></div>
@@ -476,7 +532,7 @@
 <!-- Modal Konfirmasi Buat Backup -->
 <div class="confirm-overlay" id="confirmBackupModal">
   <div class="confirm-modal" style="border-top: 5px solid var(--primary); max-width: 440px;">
-    <div class="confirm-icon" style="font-size: 50px; color: var(--primary); background: var(--primary-light); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;">💾</div>
+    <div class="confirm-icon" style="font-size: 50px; color: var(--primary); background: var(--primary-light); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg></div>
     <h4 style="font-weight:800; color: var(--text); margin-bottom:6px;">Buat Backup?</h4>
     <p style="color:#64748b; font-size:14px; margin-bottom:24px; line-height:1.5;">Simpan snapshot data saat ini ke Google Drive?</p>
     <div class="confirm-actions">
@@ -489,7 +545,7 @@
 <!-- Modal Konfirmasi Pulihkan Backup -->
 <div class="confirm-overlay" id="confirmRestoreModal">
   <div class="confirm-modal" style="border-top: 5px solid var(--primary); max-width: 440px;">
-    <div class="confirm-icon" style="font-size: 50px; color: var(--primary); background: var(--primary-light); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;">🔄</div>
+    <div class="confirm-icon" style="font-size: 50px; color: var(--primary); background: var(--primary-light); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg></div>
     <h4 style="font-weight:800; color: var(--text); margin-bottom:6px;">Pulihkan Backup Ini?</h4>
     <p id="confirmRestoreMessage" style="color:#64748b; font-size:14px; margin-bottom:24px; line-height:1.5;">Data saat ini akan ditimpa dengan data dari backup.</p>
     <div class="confirm-actions">
@@ -502,7 +558,7 @@
 <!-- Modal Konfirmasi Hapus Backup -->
 <div class="confirm-overlay" id="confirmDeleteBackupModal">
   <div class="confirm-modal" style="border-top: 5px solid #dc2626; max-width: 440px;">
-    <div class="confirm-icon" style="font-size: 50px; color: #dc2626; background: var(--red-bg); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;">🗑️</div>
+    <div class="confirm-icon" style="font-size: 50px; color: #dc2626; background: var(--red-bg); width: 80px; height: 80px; line-height: 80px; border-radius: 50%; margin: 0 auto 16px; display: flex; justify-content: center; align-items: center;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-trash"/></svg></div>
     <h4 style="font-weight:800; color: var(--text); margin-bottom:6px;">Hapus Backup Ini?</h4>
     <p id="confirmDeleteBackupMessage" style="color:#dc2626; font-weight:500; font-size:14px;">Anda yakin ingin menghapus backup ini? Tindakan ini tidak dapat dibatalkan.</p>
     <div class="confirm-actions">
@@ -515,7 +571,7 @@
 <!-- Modal Peringatan -->
 <div class="confirm-overlay" id="warningModal">
   <div class="confirm-modal">
-    <div class="confirm-icon" style="font-size:50px;">⚠️</div>
+    <div class="confirm-icon" style="font-size:50px;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-alert"/></svg></div>
     <h4 style="color:#dc2626; margin-bottom:10px;">Peringatan!</h4>
     <p id="warningMessage" style="font-size:14px; line-height:1.5; margin-bottom:20px;"></p>
     <div class="confirm-actions">
@@ -527,7 +583,7 @@
 <!-- Modal Hapus File -->
 <div class="confirm-overlay" id="fileDeleteModal">
   <div class="confirm-modal" style="border-top: 5px solid #dc2626; max-width: 450px;">
-    <div class="confirm-icon" style="font-size: 48px; color: #dc2626;">📁</div>
+    <div class="confirm-icon" style="font-size: 48px; color: #dc2626;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-folder"/></svg></div>
     <h4 style="color: #1e293b; font-weight: 700; margin-bottom: 10px;">Hapus File</h4>
     <p id="fileDeleteMessage" style="color: #64748b; font-size: 14px; margin-bottom: 24px; line-height: 1.5;"></p>
     <div class="confirm-actions">
@@ -540,7 +596,7 @@
 <!-- Modal Ubah Nama OPD -->
 <div class="confirm-overlay" id="editNameModal">
   <div class="confirm-modal" style="border-top: 5px solid var(--primary); max-width: 460px;">
-    <div class="confirm-icon">✏️</div>
+    <div class="confirm-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-edit"/></svg></div>
     <h4>Ubah Nama OPD</h4>
     <input type="text" id="editNameInput" placeholder="Nama OPD baru" style="width:100%; padding:12px; border:1px solid var(--border); border-radius:8px; margin-bottom:12px;">
     <div class="confirm-actions">
@@ -553,7 +609,7 @@
 <!-- Modal Konfirmasi Ubah Nama -->
 <div class="confirm-overlay" id="confirmNameModal">
   <div class="confirm-modal" style="border-top: 5px solid var(--primary); max-width: 460px;">
-    <div class="confirm-icon">✔️</div>
+    <div class="confirm-icon"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-check"/></svg></div>
     <h4>Konfirmasi Perubahan</h4>
     <p id="confirmNameMessage"></p>
     <div class="confirm-actions">
@@ -563,20 +619,16 @@
   </div>
 </div>
 <!-- Overlay Akses Daftar OPD -->
-<div id="opdAccessOverlay" style="position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.85); z-index:99999; display:flex; justify-content:center; align-items:center;">
+<div id="opdAccessOverlay" role="dialog" aria-modal="true" aria-labelledby="loginTitle" style="position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.85); z-index:99999; display:flex; justify-content:center; align-items:center;">
   <div style="background:#ffffff; padding:40px; border-radius:20px; max-width:420px; width:90%; text-align:center; box-shadow:0 20px 50px rgba(0,0,0,0.3);">
-    <div style="display:flex; justify-content:center; align-items:center; margin-bottom:14px; color:#64748b;">
-      <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="4" y="10" width="16" height="11" rx="2"></rect>
-        <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
-        <path d="M12 14v3"></path>
-      </svg>
-    </div>
-    <h2 style="margin-bottom:10px; color:#0f172a; font-size:24px;">Masuk ke Kawal SPIP</h2>
-    <p style="margin-bottom:18px; color:#64748b; font-size:14px;">Gunakan akun sesuai kewenangan Anda. Akun OPD hanya dapat mengakses OPD yang ditetapkan.</p>
+    <img src="/favicon.png" alt="" width="72" height="72">
+    <h2 id="loginTitle">Masuk ke Kawal SPIP</h2>
+    <p>Inspektorat Kabupaten Mahakam Ulu</p>
+    <label for="opdAccessUsername">Nama pengguna</label>
     <div style="position:relative; margin-bottom:12px;">
       <input type="text" id="opdAccessUsername" placeholder="Username" autocomplete="username" style="width:100%; padding:12px; border:1px solid #e2e8f0; border-radius:8px; font-size:14px; outline:none; box-sizing:border-box;">
     </div>
+    <label for="opdAccessPassword">Kata sandi</label>
     <div style="position:relative; margin-bottom:12px;">
       <input type="password" id="opdAccessPassword" placeholder="Password akun" autocomplete="current-password" style="width:100%; padding:12px 42px 12px 12px; border:1px solid #e2e8f0; border-radius:8px; font-size:14px; outline:none; box-sizing:border-box;">
       <button type="button" id="toggleOpdAccessPassword" aria-label="Tampilkan password" aria-pressed="false" style="position:absolute; right:10px; top:50%; transform:translateY(-50%); width:30px; height:30px; padding:0; border:none; background:transparent; color:#64748b; cursor:pointer; display:flex; align-items:center; justify-content:center; border-radius:6px;">
@@ -589,6 +641,7 @@
     <div id="opdAccessError" style="display:none; background:#fee2e2; color:#dc2626; padding:12px; border-radius:8px; margin-bottom:12px; font-size:13px; font-weight:500;"></div>
     <button id="btnOpdAccess" style="width:100%; padding:14px; background:var(--primary); color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:600; font-size:14px;">Masuk</button>
     <button id="btnOpdAccessCancel" style="width:100%; padding:10px; background:#f1f5f9; color:#334155; border:none; border-radius:8px; cursor:pointer; font-weight:600; font-size:14px; margin-top:10px;">Bersihkan Form</button>
+    <small>Gunakan akun sesuai kewenangan Anda. Akses akun OPD terbatas pada OPD yang ditetapkan.</small>
   </div>
 </div>
 
@@ -596,8 +649,8 @@
 <div class="sheet-links-overlay" id="sheetLinksModal">
   <div class="sheet-links-modal" style="max-width:640px;">
     <div class="sheet-links-header">
-      <h3>📊 SPREADSHEET KERTAS KERJA - <span id="sheetLinksOpdName"></span></h3>
-      <button class="sheet-links-close" id="sheetLinksClose" aria-label="Tutup">&times;</button>
+      <h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-chart"/></svg> SPREADSHEET KERTAS KERJA - <span id="sheetLinksOpdName"></span></h3>
+      <button class="sheet-links-close" id="sheetLinksClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button>
     </div>
     <div class="sheet-links-body">
       <div class="sheet-links-info">
@@ -612,8 +665,8 @@
       </div>
     </div>
     <div class="sheet-links-footer">
-      <button id="sheetLinksRefresh">↻ Muat Link</button>
-      <button class="primary" id="sheetLinksCreate">＋ Buat/Sinkronkan Spreadsheet OPD</button>
+      <button id="sheetLinksRefresh"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Link</button>
+      <button class="primary" id="sheetLinksCreate"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"/></svg> Buat/Sinkronkan Spreadsheet OPD</button>
       <button id="sheetLinksCancel">Tutup</button>
     </div>
   </div>
@@ -623,25 +676,25 @@
 <div class="sheet-links-overlay" id="reportUploadModal">
   <div class="sheet-links-modal" style="max-width:780px;">
     <div class="sheet-links-header">
-      <h3 id="reportUploadTitle">📘 LAPORAN HASIL PM SPIP - <span id="reportUploadOpdName"></span></h3>
-      <button class="sheet-links-close" id="reportUploadClose" aria-label="Tutup">&times;</button>
+      <h3 id="reportUploadTitle"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-book"/></svg> LAPORAN HASIL PM SPIP - <span id="reportUploadOpdName"></span></h3>
+      <button class="sheet-links-close" id="reportUploadClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button>
     </div>
     <div class="sheet-links-body">
       <div class="sheet-links-info" id="reportUploadDescription">File akan otomatis disimpan ke Google Drive berdasarkan Tahun → Nama OPD → Folder Laporan.</div>
       <div class="sheet-links-status" id="reportUploadStatus"></div>
       <div class="report-drive-box">
         <div><span class="report-drive-label">Folder Google Drive</span><span class="report-drive-path">Laporan SPIP / Tahun / Nama OPD / Folder Laporan</span></div>
-        <a id="reportUploadDriveLink" class="report-drive-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">Buka Folder ↗</a>
+        <a id="reportUploadDriveLink" class="report-drive-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">Buka Folder <svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-external"/></svg></a>
       </div>
       <div class="rtp-upload-box report-upload-box">
         <input id="reportUploadInput" type="file" multiple hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png">
-        <button class="rtp-upload-button report-upload-button" id="reportUploadChoose" type="button">📄 Upload Laporan</button>
+        <button class="rtp-upload-button report-upload-button" id="reportUploadChoose" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-file"/></svg> Upload Laporan</button>
         <div class="rtp-upload-help">Maks. 10 MB per file • total pilihan maks. 10 MB. Folder Google Drive dibuat otomatis sesuai OPD dan tahun aktif.</div>
       </div>
       <div id="reportUploadList"></div>
     </div>
     <div class="sheet-links-footer">
-      <button id="reportUploadRefresh" type="button">↻ Muat Ulang</button>
+      <button id="reportUploadRefresh" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Ulang</button>
       <button id="reportUploadCloseFooter" type="button">Tutup</button>
     </div>
   </div>
@@ -651,11 +704,11 @@
 <div class="sheet-links-overlay" id="rtpEvidenceModal">
   <div class="sheet-links-modal" style="max-width:760px;">
     <div class="sheet-links-header">
-      <h3>📁 EVIDENCE RTP - <span id="rtpEvidenceOpdName"></span></h3>
-      <button class="sheet-links-close" id="rtpEvidenceClose" aria-label="Tutup">&times;</button>
+      <h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-folder"/></svg> EVIDENCE RTP - <span id="rtpEvidenceOpdName"></span></h3>
+      <button class="sheet-links-close" id="rtpEvidenceClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button>
     </div>
     <div class="sheet-links-body">
-      <div class="sheet-links-info">Tentukan nama folder Evidence RTP. Folder akan digunakan untuk penyimpanan file pada R2 dan Google Drive berdasarkan OPD dan tahun aktif.</div><div class="sheet-links-info verification-info">🛡️ Setiap file dapat diverifikasi Inspektorat dengan <b>nama pemeriksa</b>, <b>catatan pemeriksa</b>, dan hasil <b>Diterima / Diterima dengan Catatan / Dikembalikan</b>. Persentase terhitung otomatis per file/level dan total evidence.</div>
+      <div class="sheet-links-info">Tentukan nama folder Evidence RTP. Folder akan digunakan untuk penyimpanan file pada R2 dan Google Drive berdasarkan OPD dan tahun aktif.</div><div class="sheet-links-info verification-info"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Setiap file dapat diverifikasi Inspektorat dengan <b>nama pemeriksa</b>, <b>catatan pemeriksa</b>, dan hasil <b>Diterima / Diterima dengan Catatan / Dikembalikan</b>. Persentase terhitung otomatis per file/level dan total evidence.</div>
       <div class="sheet-links-status" id="rtpEvidenceStatus"></div>
       <div class="rtp-folder-box">
         <label for="rtpEvidenceFolderName">Nama Folder Evidence RTP</label>
@@ -664,13 +717,13 @@
       </div>
       <div class="rtp-upload-box">
         <input id="rtpEvidenceInput" type="file" multiple hidden>
-        <button class="rtp-upload-button" id="rtpEvidenceChoose" type="button">📤 Pilih File Evidence RTP</button>
+        <button class="rtp-upload-button" id="rtpEvidenceChoose" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-upload"/></svg> Pilih File Evidence RTP</button>
         <div class="rtp-upload-help">Maks. 10 MB per file • total pilihan maks. 10 MB.</div>
       </div>
       <div id="rtpEvidenceList"></div>
     </div>
     <div class="sheet-links-footer">
-      <button id="rtpEvidenceRefresh" type="button">↻ Muat Ulang</button>
+      <button id="rtpEvidenceRefresh" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Ulang</button>
       <button id="rtpEvidenceCloseFooter" type="button">Tutup</button>
     </div>
   </div>
@@ -680,14 +733,14 @@
 <!-- ===== TINDAK LANJUT LHE SPIP ===== -->
 <div class="sheet-links-overlay" id="lheFollowupModal">
   <div class="sheet-links-modal" style="max-width:1040px;max-height:92vh;overflow:auto;">
-    <div class="sheet-links-header"><h3>🧾 Tindak Lanjut LHE SPIP — <span id="lheFollowupOpdName"></span></h3><button class="sheet-links-close" id="lheFollowupClose" aria-label="Tutup">&times;</button></div>
+    <div class="sheet-links-header"><h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-receipt"/></svg> Tindak Lanjut LHE SPIP — <span id="lheFollowupOpdName"></span></h3><button class="sheet-links-close" id="lheFollowupClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button></div>
     <div class="sheet-links-body">
       <div class="sheet-links-info" id="lheFollowupNotice">Semua butir disimpan berdasarkan Tahun Anggaran aktif. Pilih templat yang paling sesuai dengan isi LHE; realisasi, status, dan bukti aktual harus diisi serta diverifikasi terpisah.</div>
       <div id="lheFollowupYearLabel" class="sheet-links-info" style="background:#eff6ff;border-color:#bfdbfe;color:#1e40af;font-weight:700;margin-top:8px;">Tahun Anggaran tindak lanjut mengikuti Tahun Anggaran aktif aplikasi.</div>
       <div class="sheet-links-status" id="lheFollowupStatus"></div>
       <div class="lhe-layout" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:16px;align-items:start;">
         <section style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;min-width:0;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;"><h4 style="margin:0;color:#0f172a;">Butir tersimpan</h4><button id="lheExportExcel" type="button" class="primary">⬇️ Ekspor Excel / Spreadsheet</button></div><div id="lheFollowupList"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;"><h4 style="margin:0;color:#0f172a;">Butir tersimpan</h4><button id="lheExportExcel" type="button" class="primary"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-download"/></svg> Ekspor Excel / Spreadsheet</button></div><div id="lheFollowupList"></div>
         </section>
         <section style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;min-width:0;">
           <h4 style="margin:0 0 10px;color:#0f172a;" id="lheEditorTitle">Tambah tindak lanjut</h4>
@@ -706,22 +759,22 @@
             <label style="font-size:12px;font-weight:700;grid-column:1/-1;">Realisasi aktual (isi hanya yang benar-benar telah dilakukan)<textarea id="lheActualAction" rows="3" style="display:block;width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;"></textarea></label>
             <label style="font-size:12px;font-weight:700;grid-column:1/-1;">Status pelaksanaan<select id="lheStatus" style="display:block;width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;"><option>Belum dilaksanakan</option><option>Dalam proses</option><option>Sudah ditindaklanjuti</option><option>Belum diverifikasi</option><option>Ditolak / perlu perbaikan</option></select></label>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;"><button id="lheSaveButton" class="primary" type="button">💾 Simpan Tindak Lanjut</button><button id="lheNewButton" type="button">＋ Butir Baru</button></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;"><button id="lheSaveButton" class="primary" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg> Simpan Tindak Lanjut</button><button id="lheNewButton" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-plus"/></svg> Butir Baru</button></div>
           <hr style="border:0;border-top:1px solid #e2e8f0;margin:16px 0;">
           <h4 style="margin:0 0 8px;color:#0f172a;">Bukti dukung</h4><p style="font-size:12px;color:#64748b;margin:0 0 8px;">Upload bukti yang berhubungan dengan butir yang dipilih. Maksimal 10 MB per file.</p>
           <input id="lheEvidenceInput" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png" style="display:none;">
-          <button id="lheEvidenceChoose" type="button">📎 Upload Bukti Dukung</button><div id="lheEvidenceList" style="margin-top:10px;"></div>
+          <button id="lheEvidenceChoose" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-clip"/></svg> Upload Bukti Dukung</button><div id="lheEvidenceList" style="margin-top:10px;"></div>
         </section>
       </div>
     </div>
-    <div class="sheet-links-footer"><button id="lheFollowupRefresh" type="button">↻ Muat Ulang</button><button id="lheFollowupCloseFooter" type="button">Tutup</button></div>
+    <div class="sheet-links-footer"><button id="lheFollowupRefresh" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Ulang</button><button id="lheFollowupCloseFooter" type="button">Tutup</button></div>
   </div>
 </div>
 
 <!-- ===== VERIFIKASI BERJENJANG ASESOR PM OPD → AUDITOR / PPUPD → BPKP ===== -->
 <div class="sheet-links-overlay" id="evidenceWorkflowModal">
   <div class="sheet-links-modal" style="max-width:800px;">
-    <div class="sheet-links-header"><h3>🛡️ Alur Verifikasi Evidence</h3><button class="sheet-links-close" id="evidenceWorkflowClose" aria-label="Tutup">&times;</button></div>
+    <div class="sheet-links-header"><h3><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-shield"/></svg> Alur Verifikasi Evidence</h3><button class="sheet-links-close" id="evidenceWorkflowClose" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button></div>
     <div class="sheet-links-body">
       <div class="sheet-links-info"><strong id="evidenceWorkflowFileName">File evidence</strong><br>Urutan: <b>Asesor PM OPD memeriksa → Auditor / PPUPD mengirim → BPKP sebagai verifikator akhir</b>. Tahap berikutnya hanya aktif setelah tahap sebelumnya memenuhi syarat.</div>
       <div class="sheet-links-status" id="evidenceWorkflowStatus"></div>
@@ -732,11 +785,11 @@
         <label style="display:block;font-size:12px;font-weight:700;margin:8px 0 4px;">Hasil<select id="workflowStatusSelect" style="width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;"></select></label>
         <label style="display:block;font-size:12px;font-weight:700;margin:8px 0 4px;">Nama pemeriksa<input id="workflowExaminer" maxlength="100" style="width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;"></label>
         <label style="display:block;font-size:12px;font-weight:700;margin:8px 0 4px;">Catatan / alasan pengembalian<textarea id="workflowNote" maxlength="2000" rows="3" style="width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;"></textarea></label>
-        <button id="workflowSaveButton" class="primary" type="button" style="margin-top:10px;">💾 Simpan Tahap Verifikasi</button>
+        <button id="workflowSaveButton" class="primary" type="button" style="margin-top:10px;"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-save"/></svg> Simpan Tahap Verifikasi</button>
       </div>
       <h4 style="margin:16px 0 8px;">Riwayat audit</h4><div id="evidenceWorkflowHistory"></div>
     </div>
-    <div class="sheet-links-footer"><button id="evidenceWorkflowRefresh" type="button">↻ Muat Ulang</button><button id="evidenceWorkflowCloseFooter" type="button">Tutup</button></div>
+    <div class="sheet-links-footer"><button id="evidenceWorkflowRefresh" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-refresh"/></svg> Muat Ulang</button><button id="evidenceWorkflowCloseFooter" type="button">Tutup</button></div>
   </div>
 </div>
 
@@ -744,55 +797,12 @@
 <!-- ===== PREVIEW EVIDENCE FILE AMAN DI BROWSER ===== -->
 <div class="sheet-links-overlay evidence-preview-overlay" id="evidencePreviewModal" role="dialog" aria-modal="true" aria-labelledby="evidencePreviewTitle">
   <div class="sheet-links-modal evidence-preview-modal">
-    <div class="sheet-links-header"><h3 id="evidencePreviewTitle">Pratinjau File Evidence</h3><button class="sheet-links-close" id="evidencePreviewClose" aria-label="Tutup pratinjau">&times;</button></div>
+    <div class="sheet-links-header"><h3 id="evidencePreviewTitle">Pratinjau File Evidence</h3><button class="sheet-links-close" id="evidencePreviewClose" aria-label="Tutup pratinjau"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-close"/></svg></button></div>
     <div class="evidence-preview-tabs" role="tablist" aria-label="Tab pratinjau file"><button type="button" class="active" data-preview-tab="preview" role="tab"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> Pratinjau</button><button type="button" data-preview-tab="details" role="tab"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6m0-10h.01"/></svg> Detail File</button></div>
     <div id="evidencePreviewBody" class="evidence-preview-body"><div id="evidencePreviewContent" class="evidence-preview-pane"></div><div id="evidencePreviewDetails" class="evidence-preview-pane" hidden></div></div>
     <div class="sheet-links-footer"><span class="evidence-preview-security-note">Pratinjau melalui akses terotorisasi. File aktif tidak dieksekusi di dalam website.</span><button type="button" id="evidencePreviewCloseFooter">Tutup</button></div>
   </div>
 </div>
-
-<style>
-#lheFollowupModal.active,#evidenceWorkflowModal.active{display:flex;}
-.lhe-followup-card,.workflow-stage-card{border:1px solid #e2e8f0;border-radius:10px;padding:11px;margin:8px 0;background:#fff;}
-.lhe-followup-card h5{margin:0 0 5px;color:#0f172a;font-size:13px;line-height:1.45;}
-.lhe-followup-card p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:#475569;margin:6px 0;}
-.lhe-followup-actions,.workflow-stage-meta{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:8px;}
-.lhe-followup-actions button{font-size:11px;padding:6px 8px;min-height:30px;cursor:pointer;}
-.lhe-followup-actions .lhe-delete-followup{background:#fff1f2!important;color:#be123c!important;border:1px solid #fecdd3!important;font-weight:800;}
-.lhe-followup-actions .lhe-delete-followup:hover{background:#ffe4e6!important;border-color:#fda4af!important;}
-.lhe-followup-actions button:focus-visible{outline:3px solid #93c5fd;outline-offset:2px;}
-.workflow-stage-card{display:grid;grid-template-columns:130px 1fr;gap:8px;}
-.workflow-stage-title{font-weight:800;color:#0f172a;}
-.workflow-stage-status{font-weight:700;text-transform:capitalize;}
-.workflow-stage-card p{font-size:12px;white-space:pre-wrap;color:#475569;margin:5px 0;}
-@media(max-width:850px){#lheFollowupModal .lhe-layout{grid-template-columns:1fr!important;}#lheFollowupModal .lhe-form-grid{grid-template-columns:1fr!important;}.workflow-stage-card{grid-template-columns:1fr;}}
-
-.evidence-preview-modal{width:min(1100px,96vw);max-width:1100px!important;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;}
-.evidence-preview-tabs{display:flex;gap:7px;padding:10px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc;}
-.evidence-preview-tabs button{border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#334155;font-weight:700;padding:8px 13px;cursor:pointer;}
-.evidence-preview-tabs button.active{background:#1d4ed8;border-color:#1d4ed8;color:#fff;}
-.evidence-preview-body{min-height:300px;height:min(68vh,760px);overflow:auto;background:#f1f5f9;padding:12px;}
-.evidence-preview-frame{width:100%;height:100%;min-height:420px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;}
-.evidence-preview-image-wrap{display:flex;justify-content:center;align-items:center;min-height:100%;}
-.evidence-preview-image{max-width:100%;max-height:65vh;object-fit:contain;background:#fff;box-shadow:0 2px 12px #0f172a1c;border-radius:5px;}
-.evidence-preview-media{display:block;max-width:100%;max-height:100%;margin:auto;background:#0f172a;border-radius:8px;}
-.evidence-preview-audio{display:block;width:min(650px,100%);margin:40px auto;}
-.evidence-preview-text{white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;padding:16px;border:1px solid #cbd5e1;border-radius:8px;max-height:100%;overflow:auto;}
-.preview-file-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:250px;background:#fff;border:1px dashed #cbd5e1;border-radius:10px;padding:24px;text-align:center;color:#475569;}
-.preview-file-placeholder.is-error{border-color:#fca5a5;color:#991b1b;}
-.preview-external-notice{padding:9px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;color:#78350f;font-size:12px;margin-bottom:9px;}
-.preview-external-notice p{margin:4px 0 0;}
-.preview-file-details{display:grid;grid-template-columns:150px 1fr;gap:10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:18px;margin:0;}
-.preview-file-details dt{font-weight:800;color:#334155;}.preview-file-details dd{margin:0;overflow-wrap:anywhere;color:#475569;}
-.evidence-preview-security-note{font-size:11px;color:#64748b;margin-right:auto;}
-.file-name-preview{border:0;background:transparent;color:#1d4ed8;font-weight:700;text-align:left;text-decoration:underline;cursor:pointer;padding:4px 0;overflow-wrap:anywhere;}
-.evidence-preview-btn{white-space:nowrap;}
-.wb-verification-readonly{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;font-size:12px;color:#64748b;}
-.wb-action-preview{font-size:11px!important;padding:6px 9px!important;}
-@media(max-width:720px){.evidence-preview-modal{width:100vw;max-height:96vh;border-radius:0;}.evidence-preview-body{height:65vh;padding:6px;}.evidence-preview-frame{min-height:350px;}.preview-file-details{grid-template-columns:1fr;gap:4px;}.preview-file-details dd{margin-bottom:8px;}}
-
-</style>
-
 
 <!-- Konfirmasi penutupan berlaku untuk semua tombol Tutup dan ikon silang modal. -->
 <div id="safeCloseOverlay" class="safe-close-overlay" hidden>
@@ -805,6 +815,9 @@
 </div>
 <script defer src="/preview-advanced.js?v=2"></script>
 <script src="/evidence-preview.js?v=20261103-preview-layout-v2" defer></script>
-<script src="/spip-extensions.js?v=20261106-risk-recreate-confirm"></script>
-<script src="/script.js?v=20261106-qa-apip-denominator-verified-v2" defer></script>
-<script src="/setda.js?v=20261106-merge-r1" defer></script>
+<script src="/spip-extensions.js?v=20261222.1"></script>
+<script src="/dashboard.js?v=20261222.1" defer></script>
+<script src="/script.js?v=20261222.1" defer></script>
+<script src="/setda.js?v=20261222.1" defer></script>
+</body>
+</html>

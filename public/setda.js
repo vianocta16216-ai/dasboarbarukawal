@@ -20,8 +20,8 @@ function renderSetdaEntry(){
     if(table){host=document.createElement('section');host.id='setdaEntry';host.className='setda-panel';table.parentElement.before(host);}}
   if(!host)return;
   host.hidden=!allowed;
-  if(allowed){
-    host.innerHTML='<div><strong>Sekretariat Daerah · 9 Bagian</strong><p>9 operator bagian, dokumen dan evidence terpisah, digabung pada workbook induk Setda.</p></div><button type="button" id="setdaOpen">Buka 9 Bagian Setda</button>';
+  if(allowed && !host.querySelector?.('#setdaOpen')){
+    host.innerHTML='<div><strong>Sekretariat Daerah · 9 Bagian</strong><p>Isian dan evidence tiap bagian dihimpun dalam kertas kerja induk Setda.</p></div><button type="button" id="setdaOpen">Buka 9 Bagian Setda <svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#ki-arrow"/></svg></button>';
     document.getElementById('setdaOpen')?.addEventListener('click',openSetdaCompilation);
   }
 }
