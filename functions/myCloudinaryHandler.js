@@ -2442,6 +2442,10 @@ async function assertGoogleDriveUploadReady(env) {
   return check;
 }
 
+// The scheduled worker checks the same OAuth grant and destination as a backup.
+// Reuse the coalesced readiness check. No credentials are returned to the caller.
+export { assertGoogleDriveUploadReady as probeGoogleDriveWorkerOAuthHealth };
+
 async function createFolder(accessToken, parentId, folderName) {
   const response=await fetchWithRetry('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true',{
     method:'POST',headers:{Authorization:`Bearer ${accessToken}`,'Content-Type':'application/json'},
@@ -3129,6 +3133,12 @@ async function markDriveBackupR2Ready(env, uploadId) {
 // scheduled dispatcher recovers a job if Queue delivery is temporarily down.
 async function queueDriveBackupInBackground(env, ctx, job) {
   const safeJob=await enqueueDriveBackupJob(env,job);
+  return dispatchRegisteredDriveBackup(env,ctx,safeJob);
+}
+
+// The upload path already persisted and verified this exact job BEFORE R2.put.
+// Reuse the returned normalized record. Recovery paths still perform the upsert.
+async function dispatchRegisteredDriveBackup(env,ctx,safeJob) {
   const r2Head=await env.EVIDENCE_BUCKET.head(String(safeJob.r2Key||''));
   if(!r2Head) throw new Error('Objek R2 belum terverifikasi; pekerjaan Google Drive belum boleh dijalankan.');
 
@@ -3153,7 +3163,7 @@ async function queueDriveBackupInBackground(env, ctx, job) {
   }
 
   const state=await env.DB.prepare('SELECT status FROM drive_backup_jobs WHERE upload_id=? LIMIT 1').bind(String(safeJob.uploadId)).first();
-  const existing=await readDriveBackupMetadataStatus(env,safeJob);
+  const existing=state?.status==='done' ? await readDriveBackupMetadataStatus(env,safeJob) : null;
   if(state?.status==='done' && existing?.gdriveId && existing?.syncStatus==='done') {
     return {done:true,gdriveId:existing.gdriveId,syncStatus:'done',r2Saved:true,r2Key:safeJob.r2Key,queueMessageSent:false};
   }
@@ -4273,11 +4283,11 @@ async function handleRequest({ request, env, ctx }) {
         const opdRec=await env.DB.prepare('SELECT opd FROM opd_data WHERE id=? AND year=? LIMIT 1').bind(opdId,String(year)).first();if(!opdRec)throw new Error('OPD tidak ditemukan.');
         const safeOpd=sanitizeString(opdRec.opd||'OPD').replace(/[^A-Za-z0-9_. -]/g,'_').slice(0,80)||'OPD';const key=`kawal_spip/${year}/${safeOpd}/Tindak Lanjut LHE SPIP/${rec.source_year}/${followupId}/${uploadId}-${fileName}`;
         const lheJob={type:'lhe_evidence',uploadId,year,opdId,opdName:opdRec.opd,followupId,r2Key:key,fileName,fileType};
-        await enqueueDriveBackupJob(env,lheJob);
+        const registeredJob=await enqueueDriveBackupJob(env,lheJob);
         await putR2WithRetry(env, key,body||bytes,{httpMetadata:{contentType:fileType}});
         await ensureDriveJobMetadata(env,lheJob);
         await runD1WithRetry(()=>env.DB.prepare("UPDATE lhe_followup_items SET verification_status='Belum diverifikasi',verifier_name='',verifier_note='',updated_by=?,updated_at=? WHERE id=? AND year=? AND opd_id=?").bind(String(authSession.username||''),Date.now(),followupId,String(year),opdId));
-        const driveQueue=await queueDriveBackupInBackground(env,ctx,lheJob);
+        const driveQueue=await dispatchRegisteredDriveBackup(env,ctx,registeredJob);
         const gdriveId=driveQueue.done?driveQueue.gdriveId:null;
         const syncStatus=driveQueue.done?'done':'retrying';
         const driveError='';
@@ -4513,7 +4523,7 @@ async function handleRequest({ request, env, ctx }) {
         const verifiedPemdaRecord=await env.DB.prepare('SELECT * FROM pemda_workbook_evidence_items WHERE upload_id=? AND year=? LIMIT 1').bind(uploadId,String(year)).first();
         if(!pemdaRecordMatches(verifiedPemdaRecord))throw new Error('Upload ID sudah digunakan oleh evidence lain. Upload dibatalkan untuk mencegah salah penempatan.');
         const job={type:'pemda_workbook_evidence',uploadId,year:String(year),opdName:org,r2Key,fileName:safeName,fileType,evidenceKey,targetCode,subunsur:subCode,paramId,grade,level:levelByGrade[grade]};
-        await enqueueDriveBackupJob(env,job);
+        const registeredJob=await enqueueDriveBackupJob(env,job);
         try{await putR2WithRetry(env, r2Key,fileBody||bytes,{httpMetadata:{contentType:fileType}});}catch(storageError){
           const message=String(storageError?.message||storageError).slice(0,1500);
           await runD1WithRetry(()=>env.DB.prepare("UPDATE pemda_workbook_evidence_items SET sync_status='retrying',sync_error=?,updated_at=? WHERE upload_id=? AND year=? AND NOT (sync_status='done' AND gdrive_id IS NOT NULL)").bind(message,Date.now(),uploadId,String(year))).catch(()=>{});
@@ -4521,7 +4531,7 @@ async function handleRequest({ request, env, ctx }) {
           // uploadId after an R2 interruption without a duplicate-key failure.
           throw storageError;
         }
-        const driveQueue=await queueDriveBackupInBackground(env,ctx,job);
+        const driveQueue=await dispatchRegisteredDriveBackup(env,ctx,registeredJob);
         const gdriveId=driveQueue.done?driveQueue.gdriveId:null;
         const syncStatus=driveQueue.done?'done':'retrying';
         notifyRealtime(env,ctx,year,{action:'uploadPemdaWorkbookEvidence',uploadId,targetCode,syncStatus});
@@ -4797,14 +4807,29 @@ async function handleRequest({ request, env, ctx }) {
       }
       case 'getData': {
         await ensureDefaultMahuluOpds(env,year);
-        const scoped=!sessionHasWideScope(authSession);
-        // Resolve scope from small identity rows before reading large evidence JSON.
-        const identityRows=scoped?(await env.DB.prepare('SELECT id,opd FROM opd_data WHERE year=?').bind(year).all()).results||[]:[];
-        const visibleIds=identityRows.filter(r=>sessionCanAccessOrg(authSession,r.id,r.opd)).map(r=>String(r.id));
+        // A realtime refresh may narrow the normal dashboard query. The client
+        // never supplies an authorization scope. Validate before building SQL.
+        let changed=null;
+        if(params.changedOpds!==undefined){
+          try{ changed=JSON.parse(String(params.changedOpds)); }catch{ changed=null; }
+          if(!Array.isArray(changed)||changed.length<1||changed.length>24||
+             changed.some(id=>typeof id!=='string'||!id.trim()||id.length>120)){
+            return jsonResponse({status:'error',message:'Daftar perubahan OPD tidak valid.'},400);
+          }
+          changed=[...new Set(changed)];
+        }
+        const limited=!sessionHasWideScope(authSession);
+        const scoped=limited||!!changed;
+        const identityRows=limited?(await env.DB.prepare('SELECT id,opd FROM opd_data WHERE year=?').bind(year).all()).results||[]:[];
+        const visibleIds=limited
+          ? identityRows.filter(r=>(!changed||changed.includes(String(r.id)))&&sessionCanAccessOrg(authSession,r.id,r.opd)).map(r=>String(r.id))
+          : changed;
+        if(scoped&&!visibleIds.length)return jsonResponse([]);
         const dataScope=scoped?' AND id IN (SELECT value FROM json_each(?))':'';
         const dataArgs=scoped?[year,JSON.stringify(visibleIds)]:[year];
         const initialRows=await env.DB.prepare(`SELECT * FROM opd_data WHERE year=?${dataScope} ORDER BY CAST(nilai_maturitas AS REAL) DESC, CAST(nilai_struktur_proses AS REAL) DESC, CAST(mri AS REAL) DESC, CAST(iepk AS REAL) DESC`).bind(...dataArgs).all();
         const results=(initialRows.results||[]).filter(r=>sessionCanAccessOrg(authSession,r.id,r.opd)&&(!isSetdaPart(r.id)||(!sessionHasWideScope(authSession)&&!isSetdaParent(authSession?.opd_name)&&sessionCanAccessOrg(authSession,r.id,r.opd))));
+        if(!results.length)return jsonResponse([]);
         const scopeSql=scoped?' AND opd_id IN (SELECT value FROM json_each(?))':'';
         const scopeArgs=scoped?[String(year),JSON.stringify(results.map(r=>String(r.id)))]:[String(year)];
         const levelStatement=env.DB.prepare(`SELECT opd_id,subunsur,param_id,level FROM opd_parameter_levels_v2 WHERE year=?${scopeSql}`).bind(...scopeArgs);
@@ -4966,6 +4991,12 @@ async function handleRequest({ request, env, ctx }) {
         let visibleRows=mapped.filter(r=>sessionCanAccessOrg(authSession,r.id,r.opd));
         // Evidence URLs are routed through the authenticated download endpoint rather than the public r2.dev hostname.
         for(const row of visibleRows){
+          // The new client uses the normalized fields. Keep the original API
+          // shape for old clients, exports and integrations.
+          if(params.format==='dashboard-v2'){
+            for(const raw of ['kk_data','kk_pm_data','kk_rtp_data','rtp_evidence','pm_spip_reports',
+                              'rr_rtp_reports','sk_satgas_reports','computed_workbook_data'])delete row[raw];
+          }
           const secureFile=(f)=>{if(!f||typeof f!=='object'||!f.uploadId)return f;return {...f,url:privateEvidenceUrl(year,row.id,f.uploadId)};};
           row.rtpEvidence=(Array.isArray(row.rtpEvidence)?row.rtpEvidence:[]).map(secureFile);
           row.skSatgasReports=(row.skSatgasReports||[]).map(secureFile);
@@ -5248,12 +5279,23 @@ async function handleRequest({ request, env, ctx }) {
           return jsonResponse({status:'unavailable',computed:{source:'KK PM SPIP workbook formula cells',status:'unavailable',syncedAt:null,message:'Spreadsheet KK PM SPIP belum dibuat/disinkronkan untuk OPD ini.',values:{nilaiMaturitas:null,mri:null,iepk:null,nilaiKapabilitasApip:null}}});
         }
         try{
+          if(params.background===true){
+            let previous;
+            try{previous=JSON.parse(saved.computed_workbook_data||'null');}catch{}
+            const age=Date.now()-Number(previous?.syncedAt);
+            if(previous?.spreadsheetId===spreadsheetId && previous.status==='ok' &&
+               previous.values && age>=0 && age<60000){
+              return jsonResponse({status:'success',computed:previous});
+            }
+          }
           const computed=await readWorkbookComputedValues(env,spreadsheetId,{source:usePm?'KK PM SPIP · formula workbook cells':'KK SPIP (legacy fallback) · formula workbook cells',workbookName});
           const v=computed.values||{};
           // Keep existing numeric columns if a formula cell is temporarily blank/error, but
           // never present an old cached result as current: computed_workbook_data is replaced.
           const linkPath=usePm?'$.workbook.workbookSpreadsheetId':'$.workbookSpreadsheetId';
-          const update=await runD1WithRetry(()=>env.DB.prepare(`UPDATE opd_data SET nilai_maturitas=COALESCE(?,nilai_maturitas),nilai_kapabilitas_apip=COALESCE(?,nilai_kapabilitas_apip),mri=COALESCE(?,mri),iepk=COALESCE(?,iepk),computed_workbook_data=? WHERE id=? AND year=? AND json_extract(CASE WHEN json_valid(${usePm?'kk_pm_data':'kk_data'}) THEN ${usePm?'kk_pm_data':'kk_data'} ELSE '{}' END, ?) = ?`).bind(v.nilaiMaturitas,v.nilaiKapabilitasApip,v.mri,v.iepk,JSON.stringify(computed),opdId,String(year),linkPath,String(spreadsheetId)));
+          const serialized=JSON.stringify(computed);
+          if(serialized===saved.computed_workbook_data)return jsonResponse({status:'success',computed});
+          const update=await runD1WithRetry(()=>env.DB.prepare(`UPDATE opd_data SET nilai_maturitas=COALESCE(?,nilai_maturitas),nilai_kapabilitas_apip=COALESCE(?,nilai_kapabilitas_apip),mri=COALESCE(?,mri),iepk=COALESCE(?,iepk),computed_workbook_data=? WHERE id=? AND year=? AND json_extract(CASE WHEN json_valid(${usePm?'kk_pm_data':'kk_data'}) THEN ${usePm?'kk_pm_data':'kk_data'} ELSE '{}' END, ?) = ?`).bind(v.nilaiMaturitas,v.nilaiKapabilitasApip,v.mri,v.iepk,serialized,opdId,String(year),linkPath,String(spreadsheetId)));
           if(!Number(update.meta?.changes||0))return jsonResponse({status:'stale',message:'Workbook berubah saat nilai sedang dibaca. Nilai lama tidak disimpan; jalankan sinkronisasi ulang.',computed:{...computed,status:'stale'}});
           notifyRealtime(env,ctx,year,{action:'syncKkComputedValues',opdId,computed});
           return jsonResponse({status:'success',computed});
@@ -5627,7 +5669,7 @@ async function handleRequest({ request, env, ctx }) {
           }
         }
         const rtpJob={type:'rtp',uploadId,year,opdId:params.opdId,opdName:params.opdName||'OPD',r2Key:filePath,fileName:safeFileName,fileType,folderName,gdriveFolderId};
-        await enqueueDriveBackupJob(env,rtpJob);
+        const registeredJob=await enqueueDriveBackupJob(env,rtpJob);
         await putR2WithRetry(env, filePath,fileBody||bytes,{httpMetadata:{contentType:fileType}});
         const publicUrl=privateEvidenceUrl(year,params.opdId,uploadId);
         const item={url:publicUrl,fileName:safeFileName,folderName,gdriveId:null,storage:'R2',syncStatus:'pending',uploadedAt:new Date().toISOString(),uploadId,r2Key:filePath,fileType};
@@ -5635,7 +5677,7 @@ async function handleRequest({ request, env, ctx }) {
         await runD1WithRetry(()=>env.DB.prepare("UPDATE opd_data SET rtp_evidence_folder=?, rtp_evidence_folder_id=COALESCE(?,rtp_evidence_folder_id) WHERE id=? AND year=?").bind(folderName,gdriveFolderId,params.opdId,year));
 
         const job=rtpJob;
-        const driveQueue=await queueDriveBackupInBackground(env,ctx,job);
+        const driveQueue=await dispatchRegisteredDriveBackup(env,ctx,registeredJob);
         const gdriveId=driveQueue.done?driveQueue.gdriveId:null;
         const latest=await env.DB.prepare("SELECT rtp_evidence FROM opd_data WHERE id=? AND year=? LIMIT 1").bind(params.opdId,year).first();
         const latestList=parseJsonArray(latest?.rtp_evidence).map(f=>f&&f.uploadId?{...f,url:privateEvidenceUrl(year,params.opdId,f.uploadId)}:f);
@@ -5706,14 +5748,14 @@ async function handleRequest({ request, env, ctx }) {
           if(slot?.upload_id!==uploadId)throw new Error('SK Satgas hanya satu file per OPD/tahun. Hapus file atau batalkan unggahan lama sebelum mengganti.');
         }
         const reportJob={type:'report',reportType:cfg.type,uploadId,year,opdId:params.opdId,opdName:safeOpd,r2Key:filePath,fileName:safeFileName,fileType,gdriveFolderId};
-        await enqueueDriveBackupJob(env,reportJob);
+        const registeredJob=await enqueueDriveBackupJob(env,reportJob);
         await putR2WithRetry(env, filePath,fileBody||bytes,{httpMetadata:{contentType:fileType}});
         const publicUrl=privateEvidenceUrl(year,params.opdId,uploadId);
         const item={url:publicUrl,fileName:safeFileName,folderName:cfg.folderName,gdriveFolderId,gdriveId:null,storage:'R2',syncStatus:'pending',uploadedAt:new Date().toISOString(),uploadId,r2Key:filePath,fileType};
         await appendOpdEvidenceArrayItem(env,params.opdId,year,cfg.listField,item);
         await runD1WithRetry(()=>env.DB.prepare(`UPDATE opd_data SET ${cfg.folderField}=?, ${cfg.folderIdField}=? WHERE id=? AND year=?`).bind(cfg.folderName,gdriveFolderId||'',params.opdId,year));
         const job=reportJob;
-        const driveQueue=await queueDriveBackupInBackground(env,ctx,job);
+        const driveQueue=await dispatchRegisteredDriveBackup(env,ctx,registeredJob);
         const latest=await env.DB.prepare(`SELECT ${cfg.listField} FROM opd_data WHERE id=? AND year=? LIMIT 1`).bind(params.opdId,year).first();
         const latestList=parseJsonArray(latest?.[cfg.listField]).map(f=>f&&f.uploadId?{...f,url:privateEvidenceUrl(year,params.opdId,f.uploadId)}:f);
         return jsonResponse({status:driveQueue.done?'success':'pending',reportType:cfg.type,message:driveQueue.done?'File terverifikasi tersimpan di R2 dan Google Drive.':'File tersimpan di R2 dan otomatis dikirim ke Google Drive melalui antrean. Tidak perlu klik ulang sinkronisasi.',url:publicUrl,fileName:safeFileName,gdriveId:driveQueue.done?driveQueue.gdriveId:null,reports:latestList,syncStatus:driveQueue.done?'done':'retrying',uploadId,folderName:cfg.folderName,folderId:job.gdriveFolderId||null,folderUrl:job.gdriveFolderId?`https://drive.google.com/drive/folders/${encodeURIComponent(job.gdriveFolderId)}`:null,r2Saved:true,r2Key:filePath,queueMessageSent:!!driveQueue.queueMessageSent});
@@ -6076,7 +6118,7 @@ async function handleRequest({ request, env, ctx }) {
           if(!verifiedWorkbookItem || String(verifiedWorkbookItem.evidence_key)!==evidenceKey || String(verifiedWorkbookItem.target_code)!==targetCode || String(verifiedWorkbookItem.grade)!==grade)throw new Error('Identitas upload workbook bertabrakan dengan record evidence lain.');
           const job={type:'workbook_evidence',uploadId,year:String(year),opdId,opdName:rec.results[0].opd||'OPD',r2Key:filePath,fileName:safeName,fileType,evidenceKey,targetCode,subunsur:subCode,paramId,grade,level,gdriveId:old?.gdrive_id||null};
           await registerEvidencePeriod(env,job,params.validThroughYear);
-          await enqueueDriveBackupJob(env,job);
+          const registeredJob=await enqueueDriveBackupJob(env,job);
           try{await putR2WithRetry(env, filePath,fileBody||bytes,{httpMetadata:{contentType:fileType}});}catch(storageError){
             // Keep the registry, evidence row, and D1 outbox as a durable recovery
             // record. The browser retains the original File in IndexedDB and retries
@@ -6087,10 +6129,10 @@ async function handleRequest({ request, env, ctx }) {
             await runD1WithRetry(()=>env.DB.prepare("UPDATE opd_workbook_evidence_items SET sync_status='retrying',sync_error=?,updated_at=? WHERE upload_id=? AND year=? AND opd_id=?").bind(message,Date.now(),uploadId,String(year),opdId)).catch(()=>{});
             await runD1WithRetry(()=>env.DB.prepare("UPDATE evidence_upload_registry SET sync_status='retrying',sync_error=?,updated_at=? WHERE upload_id=? AND NOT (sync_status='done' AND gdrive_id IS NOT NULL) AND year=? AND opd_id=?").bind(message,Date.now(),uploadId,String(year),opdId)).catch(()=>{});
             throw storageError;
-          }notifyRealtime(env,ctx,year,{action:'uploadWorkbookEvidence',opdId,uploadId,evidenceKey,grade,targetCode});
+          }
           if(Number(params.validThroughYear)>Number(year))ctx?.waitUntil(runEvidencePeriodSchedule(env));
           // R2 is confirmed first; the durable outbox + Queue owns the mandatory Drive leg.
-          const driveQueue=await queueDriveBackupInBackground(env,ctx,job);
+          const driveQueue=await dispatchRegisteredDriveBackup(env,ctx,registeredJob);
           const gdriveId=driveQueue.done?driveQueue.gdriveId:null;
           if(driveQueue.done){
             await updateWorkbookEvidenceFileStatus(env,job,{gdriveId,storage:'R2 + Google Drive',syncStatus:'done',syncError:null});
@@ -6210,7 +6252,7 @@ async function handleRequest({ request, env, ctx }) {
         // dispatcher still knows exactly which file must reach Google Drive.
         await runD1WithRetry(()=>env.DB.prepare("UPDATE evidence_upload_registry SET r2_key=?,sync_status='pending',updated_at=? WHERE upload_id=?")
           .bind(r2Key,now,uploadId));
-        await enqueueDriveBackupJob(env,durableJob);
+        const registeredJob=await enqueueDriveBackupJob(env,durableJob);
         let r2ObjectExists=false;
         if(r2Key){
           try{ r2ObjectExists=!!(await env.EVIDENCE_BUCKET.head(r2Key)); }catch{}
@@ -6235,9 +6277,8 @@ async function handleRequest({ request, env, ctx }) {
         const job=durableJob;
         if(Number(params.validThroughYear)>Number(year))ctx?.waitUntil(runEvidencePeriodSchedule(env));
 
-        notifyRealtime(env,ctx,year,{action:'uploadFile',opdId,uploadId});
 
-        const driveQueue=await queueDriveBackupInBackground(env,ctx,job);
+        const driveQueue=await dispatchRegisteredDriveBackup(env,ctx,registeredJob);
         const gdriveId=driveQueue.done?driveQueue.gdriveId:null;
         if(driveQueue.done){
           await updateEvidenceFileStatus(env,job,{gdriveId,storage:'R2 + Google Drive',syncStatus:'done',syncError:null});
