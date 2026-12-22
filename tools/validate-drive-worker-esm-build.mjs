@@ -39,4 +39,9 @@ if (!/^main\s*=\s*["']index\.js["']\s*$/m.test(workerConfig)) {
 }
 
 if (failed) process.exit(1);
+// Syntax alone cannot detect a missing export of the shared Pages handler.
+const { default: worker } = await import('../drive-backup-worker/index.js');
+for (const method of ['fetch','scheduled','queue']) {
+  if (typeof worker[method] !== 'function') throw Error('Missing worker.'+method);
+}
 console.log('PASS Worker deployment ESM build preflight.');

@@ -37,6 +37,6 @@ for(const token of ['.password-visibility-toggle','.wb-loading-track','.safe-clo
 const worker=read('drive-backup-worker/index.js');const config=read('drive-backup-worker/wrangler.toml');
 assert.ok(worker.includes('const MESSAGE_CONCURRENCY = 2;'));
 assert.ok(config.includes('max_concurrency = 3'));
-assert.ok(js.includes("fetch('/workbook-structure-process-master.json?v=20261103-40users-v1',{cache:'force-cache'})"));
+assert.ok(js.includes("fetch('/workbook-structure-process-master.json?v=20261104-kk31-34-perf-v1',{cache:'force-cache'})"));
 assert.ok(js.includes("fetch('/kk-pm-exact-workbook-master.json?v=20261015.2',{cache:'no-store'})"));
 console.log(`PASS ${validated} Excel grade sources; scoped Pemda-only evidence; SVG password eyes; 2-step progress; safe close; browser-leave guard; indexedDB; conservative Drive queue; versioned cache.`);

@@ -17,7 +17,7 @@ for (const action of ['uploadLheEvidence','uploadPemdaWorkbookEvidence','uploadR
   assert.notEqual(start, -1, `${action} handler exists`);
   const next = handler.indexOf("case '", start + 8);
   const block = handler.slice(start, next === -1 ? undefined : next);
-  assert.match(block, /queueDriveBackupInBackground\(env,ctx,/ , `${action} dispatches Drive work to durable queue`);
+  assert.match(block, /dispatchRegisteredDriveBackup\(env,ctx,registeredJob\)/ , `${action} dispatches Drive work to durable queue`);
 }
 assert.match(worker, /processDriveBackupQueueMessage\(env, uploadId, ctx\)/);
 assert.match(worker, /dispatchDueDriveBackupJobs\(env, 100\)/);
@@ -26,7 +26,10 @@ assert.match(workerConfig, /queue = "kawal-spip-drive-backup"/);
 assert.match(workerConfig, /dead_letter_queue = "kawal-spip-drive-backup-dlq"/);
 assert.match(workerConfig, /script_name = "kawal-spip-realtime"/);
 assert.match(pagesConfig, /queue = "kawal-spip-drive-backup"/);
-assert.doesNotMatch(browser, /callServerWithRetry\(['"]retryDriveBackup['"]/, 'Browser must not retry Google Drive directly');
+assert.match(browser,/driveRetryInFlight\.has\(uploadId\)/);
+assert.match(browser,/callServerWithRetry\('retryDriveBackup',payload,1\)/);
+assert.match(browser,/function autoRetryPendingDriveBackups\(\)\s*\{[^{}]*return;\s*\}/);
+assert.doesNotMatch(browser,/fetch\(['"]https:\/\/www\.googleapis\.com\/upload\/drive/);
 assert.match(browser, /realtimeSocket\.readyState === WebSocket\.OPEN/);
-assert.match(browser, /}, 45000\)/, 'Full dashboard polling should be a slower fallback');
-console.log('PASS: dual-storage queue-first contract, R2 readiness gate, Queue/cron worker, realtime binding, and no browser-triggered Drive retry.');
+assert.match(browser, /}, 45000 \+ Math\.floor\(Math\.random\(\)\*5000\)\)/, 'Full dashboard polling should be a slower fallback');
+console.log('PASS: dual-storage queue-first contract, R2 readiness gate, Queue/cron worker, realtime binding, and manual requeue without direct browser Drive writes.');

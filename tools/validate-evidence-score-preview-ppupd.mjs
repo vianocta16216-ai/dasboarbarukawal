@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
 const backend=fs.readFileSync('functions/myCloudinaryHandler.js','utf8');
-const ui=fs.readFileSync('public/script.js','utf8');
+const ui=fs.readFileSync('public/script.js','utf8')+fs.readFileSync('public/evidence-preview.js','utf8');
 const html=fs.readFileSync('public/index.html','utf8');
 
 // Execute the actual score-calculation function with a small two-parameter master.
@@ -73,7 +73,7 @@ assert.match(ui,/const canDirectVerify=\['admin','auditor','ppupd','irban'\]/,'t
 assert.match(ui,/source==='verified_evidence_only'/,'client must prefer server-verified score and not selected input levels');
 assert.match(ui,/Microsoft Office Online Viewer/,'Office document preview integration must be present');
 assert.match(ui,/Google Docs Viewer/,'OpenDocument preview integration must be present');
-assert.match(ui,/Pratinjau PDF lokal di browser/,'PDF preview must use browser rendering');
+assert.match(ui,/ext==='pdf'[\s\S]{0,100}createElement\('iframe'\)[\s\S]{0,180}element.src=url/,'PDF preview must use browser rendering');
 assert.match(ui,/URL\.revokeObjectURL/,'browser object URLs must be released when preview closes/replaces');
 assert.match(backend,/const filePath=`kawal_spip\/\$\{year\}\/\$\{safeOpd\}\/Evidence Struktur dan Proses\/\$\{unsurFolder\}\/\$\{subFolder\}\/\$\{parameterFolder\}\/\$\{targetFolder\}\/\$\{levelFolder\}/,'evidence storage path must follow OPD/unsur/subunsur/parameter/target/level');
 assert.match(html,/option value="ppupd">PPUPD/,'admin account form must allow the PPUPD role');

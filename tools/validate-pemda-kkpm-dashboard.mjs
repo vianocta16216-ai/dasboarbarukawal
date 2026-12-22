@@ -18,7 +18,7 @@ check('new workbook is validated against required PM sheet anchors and formulas 
 check('workbook update uses lock ownership and optimistic version',/owner_token=\? AND version=\?/.test(backend)&&/lease_until\|\|0\)<=Date\.now\(\)/.test(backend));
 check('new action is available to authorized supervisory roles for read and refresh',/getPemdaKkPmWorkbook/.test(backend)&&/createPemdaKkPmWorkbook/.test(backend)&&/createPemdaKkPmWorkbook/.test(backend));
 check('sampling response includes stored OPD score values',/scores:\{nilaiStrukturProses:[\s\S]*?nilaiMaturitas:[\s\S]*?nilaiKapabilitasApip:[\s\S]*?formulaStatus/.test(backend));
-check('navigation has a distinct KK PM SPIP Pemda button',html.includes('id="btnPemdaPmKk"')&&html.includes('📘 KK PM SPIP Pemda'));
+check('navigation has a distinct KK PM SPIP Pemda button',html.includes('id="btnPemdaPmKk"')&&html.includes('href="#ki-book"/></svg> KK PM SPIP Pemda</button>'));
 check('dashboard has separate workbook section, sheet list, and selected sampling table',html.includes('id="pemdaPmDashboardModal"')&&html.includes('id="pemdaPmSheetList"')&&html.includes('id="pemdaPmSamplingBody"'));
 check('frontend loads distinct workbook and source OPD data',frontend.includes("callServerWithRetry('getPemdaKkPmWorkbook'")&&frontend.includes("callServer('getPemdaWorkflow'"));
 check('frontend create/sync button is wired to dedicated endpoint',frontend.includes("callServerWithRetry('createPemdaKkPmWorkbook'"));

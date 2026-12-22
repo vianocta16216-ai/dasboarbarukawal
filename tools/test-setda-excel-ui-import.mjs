@@ -17,7 +17,7 @@ else{
 }
 const els=new Map(),el=id=>{if(!els.has(id))els.set(id,{id,disabled:false,hidden:false,innerHTML:'',textContent:'',value:'',addEventListener(){},remove(){},showModal(){},close(){}});return els.get(id);};
 let called=null;
-const sandbox={console,Uint8Array,URL,Blob,currentYear:'2026',currentUser:{role:'admin'},rows:[],document:{hidden:false,getElementById:el},setInterval(){},setTimeout(){},window:{confirm(){return true}},ensureExportLibrary:async()=>XLSX,
+const sandbox={console,Uint8Array,URL,Blob,currentYear:'2026',currentUser:{role:'admin'},rows:[],document:{hidden:false,getElementById:el},setInterval(){},setTimeout(){},window:{kawalConfirmSpreadsheet:async()=>true,confirm(){return true}},ensureExportLibrary:async()=>XLSX,
   callServer:async(action,params)=>{called={action,params};return {status:'success',message:'OK',updated:9,created:0}}};
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(new URL('../public/setda.js',import.meta.url),'utf8'),sandbox);

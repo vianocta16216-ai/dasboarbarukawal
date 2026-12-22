@@ -18,7 +18,7 @@ check('future/unprocessed OPD targets remain pending after each batch',frontend.
 check('quota 429 stops further batches while preserving retry status',frontend.includes('if(encounteredQuotaLimit)break;')&&frontend.includes('status tersimpan')&&frontend.includes('Tunggu hingga kuota pulih lalu tekan Retry'));
 check('Retry refuses to silently switch to another master ID',frontend.includes('ID master berbeda dari proses tertunda')&&frontend.includes('retryState.masterId&&kkPmNormalizeSpreadsheetId(retryState.masterId)!==activeMasterId'));
 check('Pemda and OPD retries pass resumeIfCurrentMaster to avoid duplicate copies',frontend.includes('resumeIfCurrentMaster:true')&&backend.includes('(!forceRefresh||Boolean(params.resumeIfCurrentMaster))'));
-check('backend build version and frontend cache-buster are aligned',backend.includes("KAWAL_PM_MASTER_BUILD_VERSION='20261028-sheets-quota-resumable-retry-v8'")&&html.includes('script.js?v=20261028-sheets-quota-resumable-retry-v8'));
+check('supported workbook protocol and current frontend cache key',backend.includes("KAWAL_PM_MASTER_BUILD_VERSION='20261028-sheets-quota-resumable-retry-v8'")&&html.includes('script.js?v=20261222.1'));
 check('Retry buttons are restricted to admin/irban and disabled while a job is running',frontend.includes("const allowed=['admin','irban'].includes(role)")&&frontend.includes('!kkPmBulkRefreshRunning'));
 
 // Execute only the retry state helpers against a lightweight DOM/localStorage mock.

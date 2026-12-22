@@ -12,7 +12,7 @@ const users=[
 ];
 const env={DB,KAWAL_SPIP_USERS_JSON:JSON.stringify(users)};
 const background=[];
-async function api(action,params={},cookie=''){const req=new Request('https://test.local/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json','Cookie':cookie,'CF-Connecting-IP':'127.0.0.1'},body:JSON.stringify({action,...params})});const res=await onRequest({request:req,env,waitUntil(p){background.push(p);}});return {res,body:await res.json()};}
+async function api(action,params={},cookie=''){const req=new Request('https://test.local/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json','Cookie':cookie,'X-Kawal-Tab-Session':cookie.split('=')[1]||'','CF-Connecting-IP':'127.0.0.1'},body:JSON.stringify({action,...params})});const res=await onRequest({request:req,env,waitUntil(p){background.push(p);}});return {res,body:await res.json()};}
 
 sqlite.exec('CREATE TABLE opd_data(id TEXT PRIMARY KEY,opd TEXT,year TEXT,subunsurs TEXT); CREATE TABLE years(year TEXT PRIMARY KEY);');
 const login = (i,password=users[i].password)=>api('login',{username:users[i].username,password});

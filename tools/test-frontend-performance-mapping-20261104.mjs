@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const source=fs.readFileSync(new URL('../public/script.js',import.meta.url),'utf8');
 let calls=0,aborted=0;
-const sandbox={console,URLSearchParams,FormData,File,AbortController,Map,Set,Date,JSON,Promise,currentUser:{username:'user1'},setTimeout:(cb,ms)=>setTimeout(cb,Math.min(ms,30)),clearTimeout,fetch:async(url,opts)=>{calls++;return new Promise((resolve,reject)=>{opts.signal.addEventListener('abort',()=>{aborted++;reject(new DOMException('aborted','AbortError'));});});}};
+const sandbox={kawalTabSession:()=> 'unit',console,URLSearchParams,FormData,File,AbortController,Map,Set,Date,JSON,Promise,currentUser:{username:'user1'},setTimeout:(cb,ms)=>setTimeout(cb,Math.min(ms,30)),clearTimeout,fetch:async(url,opts)=>{calls++;return new Promise((resolve,reject)=>{opts.signal.addEventListener('abort',()=>{aborted++;reject(new DOMException('aborted','AbortError'));});});}};
 vm.createContext(sandbox);
 vm.runInContext(source.slice(source.indexOf('const apiReadRequests='),source.indexOf('// ====== VERIFIKASI PASSWORD'))+'\nthis.api=callServer;',sandbox);
 await assert.rejects(sandbox.api('login',{username:'u',password:'p'}),e=>e.code==='REQUEST_TIMEOUT'&&!e.transient);

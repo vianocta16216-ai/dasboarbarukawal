@@ -7,13 +7,13 @@ const queries=[];
 const DB={prepare(sql){const q={sql,args:[],bind(...args){return {...this,args};},async first(){queries.push({sql:this.sql,args:this.args});return sqlite.prepare(this.sql).get(...this.args)||null;},async all(){queries.push({sql:this.sql,args:this.args});return {results:sqlite.prepare(this.sql).all(...this.args)};},async run(){queries.push({sql:this.sql,args:this.args});const r=sqlite.prepare(this.sql).run(...this.args);return {success:true,meta:{changes:Number(r.changes)}};}};return q;},async batch(list){const out=[];sqlite.exec('BEGIN');try{for(const q of list){queries.push({sql:q.sql,args:q.args});const st=sqlite.prepare(q.sql);if(st.columns().length)out.push({results:st.all(...q.args),meta:{changes:0}});else{const r=st.run(...q.args);out.push({results:[],meta:{changes:Number(r.changes)}});}}sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
 
 
-import {SETDA_PARTS,partId,setdaSnapshot,syncSetda,buildSheetRequests,sheetValue} from '../functions/_lib/setda.js';
+import {SETDA_PARTS,partId,setdaSnapshot,syncSetda} from '../functions/_lib/setda.js';
 const users=[{username:'admin_test',password:'admin-test-password-2026',role:'admin'},
 {username:'opd_setda',password:'parent-test-password-2026',role:'opd',opdNames:['SEKRETARIAT DAERAH']},
 {username:'opd_other',password:'other-test-password-2026',role:'opd',opdNames:['SEKRETARIAT DPRD']}];
 const env={DB,KAWAL_SPIP_USERS_JSON:JSON.stringify(users)};const background=[];
 async function api(action,params={},cookie=''){
-  const res=await onRequest({request:new Request('https://test.local/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,'CF-Connecting-IP':'127.0.0.1'},body:JSON.stringify({action,year:'2026',...params})}),env,waitUntil(p){background.push(p);}});
+  const res=await onRequest({request:new Request('https://test.local/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,'X-Kawal-Tab-Session':cookie.split('=')[1]||'','CF-Connecting-IP':'127.0.0.1'},body:JSON.stringify({action,year:'2026',...params})}),env,waitUntil(p){background.push(p);}});
   return {res,body:await res.json()};
 }
 async function login(username,password){const result=await api('login',{username,password});assert.equal(result.res.status,200,JSON.stringify(result.body));return result.res.headers.get('set-cookie').split(';')[0];}
@@ -50,19 +50,45 @@ sqlite.prepare('UPDATE opd_data SET subunsurs=? WHERE id=?').run(JSON.stringify(
 snap=await setdaSnapshot(env,'2026');assert.equal(snap.evidence.length,2);assert.equal(snap.evidence.find(x=>x.upload_id==='u2').level,5);
 const parentSnapshot=await api('getSetdaCompilation',{},parent);assert.equal(parentSnapshot.body.evidence.length,2);
 sqlite.prepare('DELETE FROM opd_workbook_evidence_items WHERE upload_id=?').run('u1');sqlite.prepare("UPDATE opd_data SET subunsurs='{}' WHERE id=?").run(id);assert.equal((await setdaSnapshot(env,'2026')).evidence.length,0);
-// Google contract: snapshot replacement, original workbook tabs untouched, no formula injection.
-assert.deepEqual(sheetValue('=IMPORTXML("evil")'),{stringValue:'=IMPORTXML("evil")'});
-const metadata={sheets:[{properties:{title:'KKLEAD_SPIP',sheetId:1}},{properties:{title:'SETDA_KK_PARAMETER',sheetId:2,gridProperties:{rowCount:200,columnCount:20}}}]};
-const requests=buildSheetRequests([{title:'SETDA_KK_PARAMETER',values:[['H'],['NEW']]}],metadata);
-assert.equal(requests.find(r=>r.updateCells).updateCells.range.sheetId,2);assert.equal(requests.find(r=>r.updateCells).updateCells.rows.length,2);assert.ok(!JSON.stringify(requests).includes('formulaValue'));
-// Sync mock exercises 9 actual workbook reads, retry state, atomic publish and cross-isolate lease.
-const wb=x=>JSON.stringify({workbook:{workbookSpreadsheetId:x,workbookUrl:'https://docs.google.com/spreadsheets/d/'+x+'/edit'}});
+// The current implementation uses RAW updates in existing KK3.1–3.4 cells.
+import { SETDA_PARAMETER_ROWS } from '../functions/_lib/setda-workpaper-map.js';
+const sheetMeta=['KK3.1 OPD','KK3.2 BPKAD AKUN','KK3.3 BPKAD ASET','KK3.4 (INSPEKTORAT)'].map((title,i)=>({properties:{title,sheetId:i+10}}));
+const canonical=t=>{const x=t.replace(/[^A-Za-z0-9]/g,'').toUpperCase();return x.startsWith('KK31')?'KK31':x.startsWith('KK32')?'KK32':x.startsWith('KK33')?'KK33':x.startsWith('KK34')?'KK34':x;};
+const wb=x=>JSON.stringify({workbook:{templateSpreadsheetId:'template',workbookSpreadsheetId:x,workbookUrl:'https://docs.google.com/spreadsheets/d/'+x+'/edit'}});
 sqlite.prepare('UPDATE opd_data SET kk_pm_data=? WHERE id=?').run(wb('parent-sheet'),parentId);
 for(const p of SETDA_PARTS)sqlite.prepare('UPDATE opd_data SET kk_pm_data=? WHERE id=?').run(wb('child-'+p.code),partId('2026',p.code));
-let writes=[],reads=0,fail=false;
-const googleFetch=async(url,init)=>{if(init.method==='POST'){writes.push(JSON.parse(init.body));return Response.json({replies:[]});}reads++;if(fail&&url.includes('child-kesra'))return Response.json({error:{message:'temporary unavailable'}},{status:503});if(url.includes('/values:batchGet'))return Response.json({valueRanges:[{values:[['Header'],['=literal','Actual sheet edit']]}]});return Response.json({sheets:[{properties:{title:'KK3.1',sheetId:1}}]});};
-const options={token:async()=> 'test-token',googleFetch};
-let sync=await syncSetda(env,'2026',options,true);assert.equal(sync.status,'success');assert.equal(writes.length,1);assert.equal(reads,19);assert.equal(writes[0].requests.filter(r=>r.updateCells).length,14);assert.ok(JSON.stringify(writes[0]).includes('Actual sheet edit'));
+let writes=[],reads=new Set(),fail=false;
+const googleFetch=async(url,init)=>{
+  const u=new URL(url),id=u.pathname.split('/')[3];
+  if(u.pathname.endsWith('/values:batchUpdate')){
+    assert.equal(id,'parent-sheet');
+    const payload=JSON.parse(init.body);
+    assert.equal(payload.valueInputOption,'RAW');
+    assert.ok(payload.data.every(d=>/^'KK3\.1 OPD'![M-R]11$/.test(d.range)));
+    writes.push(payload);
+    return Response.json({totalUpdatedCells:payload.data.length});
+  }
+  if (u.pathname.endsWith('/values:batchGet')) {
+    if (fail && id==='template') return Response.json({error:{message:'temporary unavailable'}},{status:503});
+    if (id.startsWith('child-')) reads.add(id);
+    const valueRanges=u.searchParams.getAll('ranges').map(range=>{
+      const values=[];
+      if(range.includes("KK3.1 OPD") && range.includes('!D1:D'))
+        values[10]=[SETDA_PARAMETER_ROWS.T1['1.1|1.1.1'].description];
+      return {range,values};
+    });
+    return Response.json({valueRanges});
+  }
+  assert.ok(id.startsWith('child-'));
+  return Response.json({sheets:sheetMeta});
+};
+const options={token:async()=> 'test-token',googleFetch,canonicalSheetKey:canonical,
+ getDriveFile:async()=>({mimeType:'application/vnd.google-apps.spreadsheet'}),
+ validateWorkbook:async()=>({ok:true,profile:'PM_2026',metadata:{sheets:sheetMeta}})};
+const sync=await syncSetda(env,'2026',options,true);
+assert.equal(sync.status,'success',JSON.stringify(sync));
+assert.equal(sync.sourceWorkbooksRead,9);assert.equal(reads.size,9);assert.equal(writes.length,1);
+assert.ok(writes[0].data.some(d=>d.range.endsWith('M11')&&SETDA_PARTS.every((_,i)=>d.values[0][0].includes('Pengujian bagian '+i))));
 const successAt=sqlite.prepare('SELECT last_success FROM setda_compilation_state').get().last_success;
 fail=true;await assert.rejects(syncSetda(env,'2026',options,true),/temporary unavailable/);assert.equal(writes.length,1,'failed source read must preserve previous destination');assert.equal(sqlite.prepare('SELECT last_success FROM setda_compilation_state').get().last_success,successAt);
 fail=false;const both=await Promise.all([syncSetda(env,'2026',options,true),syncSetda(env,'2026',options,true)]);assert.deepEqual(both.map(r=>r.status).sort(),['pending','success']);
@@ -70,4 +96,4 @@ assert.equal((await syncSetda(env,'2026',options)).status,'pending','scheduled c
 const newYear=await api('setupSetda',{year:'2027'},admin);assert.equal(newYear.body.status,'success');assert.equal(newYear.body.credentials.length,0);assert.equal((await setdaSnapshot(env,'2027')).parts.length,9);
 if(process.env.SETDA_TEST_FIXTURE)fs.writeFileSync(process.env.SETDA_TEST_FIXTURE,JSON.stringify({rows:adminRows.filter(r=>r.id===parentId),compilation:parentSnapshot.body}));
 await Promise.allSettled(background);
-console.log('PASS: nine unique accounts, login, idempotent setup, per-part read/write authorization, parent read-only access, year isolation, OPD totals, concurrent saves, evidence deduplication/deletion, real-workbook read contract, literal values, atomic publication, failure recovery, distributed lock and cooldown.');
+console.log('PASS: nine accounts, idempotent setup, scoped access, concurrent saves, evidence deduplication, RAW input updates, source checks, failure recovery, year isolation and lock.');

@@ -49,7 +49,7 @@ assert.ok(backend.includes('expectedTemplateId&&expectedTemplateId!==templateId'
 assert.ok(frontend.includes("master.source!=='cloudflare-environment'")&&frontend.includes('!master.masterValidationOk'),'sync refuses old backend/non-validated master');
 assert.ok(frontend.includes('expectedTemplateSpreadsheetId:config.spreadsheetId'),'bulk refresh pins the validated master ID for Pemda and OPD');
 assert.ok(frontend.includes("loadPemdaPmDashboard(true,{forceMasterRefresh:true})"),'Muat Ulang forces re-reading the configured master');
-assert.ok(html.includes('script.js?v=20261028-sheets-quota-resumable-retry-v8'),'fresh frontend build URL prevents prior JS cache');
+assert.ok(html.includes('script.js?v=20261222.1'),'fresh frontend build URL prevents prior JS cache');
 console.log(JSON.stringify({status:'PASS',checks:17,masterSheetCount:expected.length,verified:[
  'all 28 user workbook sheet names accepted in original order',
  'new sheet inventory is active and future additional tabs are accepted',

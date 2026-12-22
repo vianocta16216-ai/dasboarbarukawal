@@ -26,7 +26,12 @@ await Promise.all(Array.from({length:20},(_,i)=>DB.prepare('INSERT OR IGNORE INT
 const headers=new Headers({'content-type':'application/json'}),request=new Request('https://test.local/myCloudinaryHandler');
 let imports=0,patches=0;const drive=new Map();
 env.GOOGLE_DRIVE_FOLDER_ID='root';env.ASSETS={async fetch(){return new Response(new Uint8Array(200));}};
-const riskApi={async token(){return 'mock';},async folder(t,p,n){return p+'-'+n;},async driveFile(t,id){return drive.get(id);},async put(){},async fetch(url,options){if(url.includes('/upload/')){imports++;const id='sheet'+imports;drive.set(id,{id,trashed:false});return new Response(JSON.stringify({id}),{headers});}if(url.includes('/values:')){patches++;return new Response('{}',{headers});}return new Response('{"files":[]}',{headers});}};
+const riskApi={async token(){return 'mock';},async folder(t,p,n){
+ const id=p+'-'+n;
+ drive.set(id,{id,name:n,parents:[p],mimeType:'application/vnd.google-apps.folder',trashed:false});
+ return id;
+},async driveFile(t,id){return drive.get(id);},async put(){},async fetch(url,options){if(url.includes('/upload/')){imports++;const id='sheet'+imports;const meta=JSON.parse((await options.body.text()).split('\r\n\r\n')[1].split('\r\n')[0]);
+ drive.set(id,{...meta,id,trashed:false});return new Response(JSON.stringify({id}),{headers});}if(url.includes('/values:')){patches++;return new Response('{}',{headers});}return new Response('{"files":[]}',{headers});}};
 for(const kind of ['rr_pa','fraud_pa','rr_kpa','fraud_kpa','rr_pptk','fraud_pptk']){const p={opdId:'source',year:'2026',kind};const first=await riskWorkbookAction(env,request,p,'createRiskWorkbook',riskApi);const again=await riskWorkbookAction(env,request,p,'createRiskWorkbook',riskApi);assert.equal(first.workbook.id,again.workbook.id);const get=await riskWorkbookAction(env,request,p,'getRiskWorkbook',riskApi);assert.equal(get.workbook.id,first.workbook.id);}
 assert.equal(imports,6);assert.equal(patches,6);await assert.rejects(riskWorkbookAction(env,request,{opdId:'source',year:'2026',kind:'injected'},'createRiskWorkbook',riskApi));
 console.log('PASS: 2026–2030 copies, scoped target/grade, existing-year OPD mapping, no inherited verification, missing-R2 deferral, failure/retry recovery, idempotency, 20 competing SK claims, six distinct workbook imports, repeat-click reuse, template identity updates. Google/R2 calls mocked.');

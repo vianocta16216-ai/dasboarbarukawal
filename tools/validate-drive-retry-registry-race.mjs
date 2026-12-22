@@ -33,13 +33,13 @@ assert.match(browser, /loadLheFollowups\(\)\.catch/);
 for (const action of ['uploadLheEvidence','uploadPemdaWorkbookEvidence','uploadRtpEvidence','uploadReportFile']) {
   const block = routeBlock(action);
   assert.match(block, /enqueueDriveBackupJob/);
-  assert.match(block, /queueDriveBackupInBackground\(env,ctx,/);
+  assert.match(block, /dispatchRegisteredDriveBackup\(env,ctx,registeredJob\)/);
   assert.doesNotMatch(block, /runQueuedDriveBackup\(env,ctx,/);
 }
 const uploadFileBlock = routeBlock('uploadFile', 30000);
 assert.match(uploadFileBlock, /enqueueDriveBackupJob/);
-assert.match(uploadFileBlock, /queueDriveBackupInBackground\(env,ctx,/);
-assert.match(uploadFileBlock, /queueDriveBackupInBackground\(env,ctx,job\)/); // workbook path uses the shared R2-ready outbox helper
+assert.match(uploadFileBlock, /dispatchRegisteredDriveBackup\(env,ctx,registeredJob\)/);
+assert.match(uploadFileBlock, /dispatchRegisteredDriveBackup\(env,ctx,registeredJob\)/); // workbook path uses the shared R2-ready outbox helper
 const retryBlock = routeBlock('retryDriveBackup', 20000);
 assert.ok(retryBlock.includes('e.upload_id=? AND e.year=? AND e.opd_id=?'));
 assert.ok(retryBlock.includes("type==='pemda_workbook_evidence'"));
@@ -66,9 +66,12 @@ assert.match(runQueuedBlock, /finishDriveBackupJob\(env,job\.uploadId\)/);
 
 // Pending Pemda response exposes R2 acknowledgement; Drive retry remains server-owned.
 const pemdaUploadBlock = routeBlock('uploadPemdaWorkbookEvidence');
-assert.match(pemdaUploadBlock,/queueDriveBackupInBackground\(env,ctx,job\)/);
+assert.match(pemdaUploadBlock,/dispatchRegisteredDriveBackup\(env,ctx,registeredJob\)/);
 assert.match(pemdaUploadBlock,/r2Key,gdriveId,syncStatus,r2Saved:true/);
-assert.doesNotMatch(browser,/callServerWithRetry\(['\"]retryDriveBackup/);
+assert.match(browser,/driveRetryInFlight\.has\(uploadId\)/);
+assert.match(browser,/callServerWithRetry\('retryDriveBackup',payload,1\)/);
+assert.match(browser,/function autoRetryPendingDriveBackups\(\)\s*\{[^{}]*return;\s*\}/);
+assert.doesNotMatch(browser,/fetch\(['"]https:\/\/www\.googleapis\.com\/upload\/drive/);
 
 // UI must report "done" only when both status and gdriveId are confirmed.
 assert.match(browser, /const driveDone=result\?\.syncStatus==='done' && !!\(result\?\.gdriveId\|\|result\?\.googleDriveId\)/);

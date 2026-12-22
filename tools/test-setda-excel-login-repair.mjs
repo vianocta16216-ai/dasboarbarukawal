@@ -17,7 +17,7 @@ const users=[{username:'admin_test',password:'Admin-Test-Not-Real-2026!',role:'a
 const env={DB,KAWAL_SPIP_USERS_JSON:JSON.stringify(users)},background=[];
 sqlite.exec(`CREATE TABLE opd_data(id TEXT PRIMARY KEY,opd TEXT,year TEXT,subunsurs TEXT,sa REAL DEFAULT 0,mri REAL DEFAULT 0,iepk REAL DEFAULT 0,evidence TEXT,qa_apip TEXT,rtp TEXT,status TEXT,kk_data TEXT);CREATE TABLE years(year TEXT PRIMARY KEY);`);
 async function api(action,params={},cookie=''){
-  const res=await onRequest({request:new Request('https://test.local/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,'CF-Connecting-IP':'127.0.0.1'},body:JSON.stringify({action,year:'2026',...params})}),env,waitUntil(p){background.push(p)}});
+  const res=await onRequest({request:new Request('https://test.local/myCloudinaryHandler',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,'X-Kawal-Tab-Session':cookie.split('=')[1]||'','CF-Connecting-IP':'127.0.0.1'},body:JSON.stringify({action,year:'2026',...params})}),env,waitUntil(p){background.push(p)}});
   return {status:res.status,body:await res.json(),cookie:res.headers.get('Set-Cookie')?.split(';')[0]||''};
 }
 const login=async(username,password)=>api('login',{username,password});
