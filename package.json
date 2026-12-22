@@ -1,4 +1,9 @@
 {
   "name": "kawal-spip",
-  "version": "1.0.0"
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node tools/check.cjs",
+    "test:ui": "node tools/test-dashboard-ui.mjs",
+    "test:load": "node tools/test-dashboard-load.mjs"
+  }
 }
